@@ -7,7 +7,8 @@ but answers ``E_TOOL_FAILED`` with "unavailable".
 
 Safety rules enforced here, in code:
 
-- ``draft_order`` returns a limit bracket ticket and never sends anything.
+- ``draft_order`` returns a limit bracket ticket with a fresh client id and
+  never sends anything.
 - ``propose_strategy`` validates and returns a spec for the confirm window; it
   never saves.
 - ``save_strategy`` needs an explicit ``confirmed=True`` argument and saves
@@ -24,6 +25,7 @@ Report:
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -43,7 +45,6 @@ from ilqs.core.models import (
     Side,
     StrategySpec,
 )
-from ilqs.core.seeds import stable_seed
 from ilqs.core.timeutil import utc
 from ilqs.tools.registry import Tool, ToolOutput, ToolRegistry, ToolUnavailableError
 
@@ -405,7 +406,11 @@ class DeskTools:
             )
         r = self.deps.instrument.round_to_tick
         price, stop, target = r(a.limit_price), r(a.stop_loss), r(a.take_profit)
-        cid = f"ai-{stable_seed(a.side, a.qty, price, stop, target, a.note):08x}"
+        # One fresh id per draft: a redraft of the same prices after the first
+        # ticket was sent and cancelled is a new order, not a duplicate. Retries
+        # of one submission reuse this ticket's id, so the order manager still
+        # sends it at most once.
+        cid = f"ai-{uuid.uuid4().hex[:16]}"
         ticket = BracketOrder(
             client_id=cid,
             side=a.side,

@@ -60,12 +60,13 @@ def test_draft_order_above_the_desk_max_qty_is_refused(registry_with: Factory) -
     assert "exceeds" in (result.error or "")
 
 
-def test_draft_order_ids_are_stable_for_the_same_ticket(registry_with: Factory) -> None:
+def test_draft_order_gives_each_draft_its_own_id(registry_with: Factory) -> None:
     reg = registry_with()
     a = reg.call("draft_order", TICKET).output["ticket"]["client_id"]
     b = reg.call("draft_order", TICKET).output["ticket"]["client_id"]
-    c = reg.call("draft_order", {**TICKET, "qty": 2}).output["ticket"]["client_id"]
-    assert a == b != c
+    assert a != b
+    assert a.startswith("ai-")
+    assert b.startswith("ai-")
 
 
 # ── propose_strategy / save_strategy ────────────────────────────────────────

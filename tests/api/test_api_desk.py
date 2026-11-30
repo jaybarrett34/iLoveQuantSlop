@@ -97,21 +97,68 @@ def test_rejected_ticket_cannot_be_approved(client):
     assert client.post("/orders/approve", json={"client_id": cid}).status_code == 404
 
 
+def fit_calibrator(settings, high: bool) -> None:
+    """Save a fitted assistant calibrator: stated 0.9 maps high (hits) or low (misses)."""
+    from ilqs.api.context import CALIBRATOR_NAME
+    from ilqs.llm.calibration import IsotonicCalibrator, calibration_path
+
+    hits = [0, 0, 1, 1] if high else [1, 1, 0, 0]
+    IsotonicCalibrator().fit([0.1, 0.2, 0.8, 0.9], hits).save(
+        calibration_path(settings, CALIBRATOR_NAME)
+    )
+
+
+def calibrated_client(settings, high: bool):
+    from fastapi.testclient import TestClient
+
+    from ilqs.api.testing import offline_app
+
+    fit_calibrator(settings, high)
+    return TestClient(offline_app(settings))
+
+
 def test_auto_approve_without_a_calibrator_never_sends(client, desk):
     client.post("/settings/auto_approve", json={"enabled": True})
-    view = client.post("/orders/draft", json=ticket(client, source="ai_approved")).json()
+    view = client.post(
+        "/orders/draft", json=ticket(client, source="ai_approved", confidence=0.95)
+    ).json()
+    assert view["calibration"] == "identity"
+    assert view["calibrated_confidence"] == 0.95
+    assert view["submitted"] is None
+    assert desk.broker.working_orders() == []
+
+
+def test_client_supplied_calibrated_confidence_cannot_auto_approve(client, desk):
+    client.post("/settings/auto_approve", json={"enabled": True})
+    view = client.post(
+        "/orders/draft", json=ticket(client, source="ai_approved", calibrated_confidence=0.99)
+    ).json()
     assert view["calibrated_confidence"] is None
     assert view["submitted"] is None
     assert desk.broker.working_orders() == []
 
 
-def test_auto_approve_releases_a_calibrated_ticket(client, desk):
-    state = client.post("/settings/auto_approve", json={"enabled": True}).json()
-    assert state["auto_approve"] is True
-    view = client.post("/orders/draft", json=ticket(client, calibrated_confidence=0.9)).json()
-    assert view["submitted"]["source"] == "ai_auto"
-    assert client.get("/state").json()["auto_approved_today"] == 1
-    assert len(desk.broker.working_orders()) == 1
+def test_server_calibrator_overrides_a_high_client_value(settings):
+    with calibrated_client(settings, high=False) as c:
+        c.post("/settings/auto_approve", json={"enabled": True})
+        view = c.post(
+            "/orders/draft", json=ticket(c, confidence=0.9, calibrated_confidence=0.99)
+        ).json()
+        assert view["calibration"] == "isotonic"
+        assert view["calibrated_confidence"] < 0.6
+        assert view["submitted"] is None
+        assert c.app.state.ctx.desk.broker.working_orders() == []
+
+
+def test_auto_approve_releases_a_ticket_the_server_calibrated_high(settings):
+    with calibrated_client(settings, high=True) as c:
+        state = c.post("/settings/auto_approve", json={"enabled": True}).json()
+        assert state["auto_approve"] is True
+        view = c.post("/orders/draft", json=ticket(c, confidence=0.9)).json()
+        assert view["calibration"] == "isotonic"
+        assert view["submitted"]["source"] == "ai_auto"
+        assert c.get("/state").json()["auto_approved_today"] == 1
+        assert len(c.app.state.ctx.desk.broker.working_orders()) == 1
 
 
 def test_malformed_bracket_is_a_conflict(client):

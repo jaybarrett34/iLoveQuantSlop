@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,10 +20,9 @@ from ilqs.core.artifacts import RunArtifacts, new_run_id
 from ilqs.core.errors import ErrorCode, IlqsError
 from ilqs.core.logging import get_logger, log_error
 from ilqs.core.models import BracketOrder, StrategySpec
-from ilqs.core.settings import Settings
 from ilqs.data.features import latest_indicators
 from ilqs.llm.base import LLMProvider
-from ilqs.llm.calibration import IsotonicCalibrator, calibration_path
+from ilqs.llm.calibration import ConfidenceCalibration
 from ilqs.strategy.io import spec_to_yaml, validate_spec
 from ilqs.tools.catalog import ToolDeps, build_registry
 from ilqs.tools.mcp_server import lazy_notes_search
@@ -32,23 +30,6 @@ from ilqs.tools.mcp_server import lazy_notes_search
 log = get_logger("api.context")
 
 CALIBRATOR_NAME = "assistant"
-
-
-def load_calibrator(settings: Settings) -> Callable[[float | None], float | None]:
-    """Stated to calibrated confidence from ``cache/calibration/assistant.json``.
-
-    With no fitted calibrator every value maps to None, which keeps auto-approve shut.
-    """
-    path = calibration_path(settings, CALIBRATOR_NAME)
-    if not path.exists():
-        return lambda _: None
-    cal = IsotonicCalibrator()
-    cal.load(path)
-
-    def apply(conf: float | None) -> float | None:
-        return None if conf is None else float(cal.apply([conf])[0])
-
-    return apply
 
 
 @dataclass
@@ -84,7 +65,7 @@ class AppContext:
             services.market,
             services.live_broker,
             EventLog(art),
-            load_calibrator(s),
+            ConfidenceCalibration.load(s, CALIBRATOR_NAME),
             services.clock,
         )
         services.on_reconnect.append(desk.on_reconnect)
@@ -120,8 +101,9 @@ class AppContext:
             view = self.desk.draft_ticket(ticket, confidence=conf if conf is not None else None)
         except (ValidationError, IlqsError) as e:
             code = e.code if isinstance(e, IlqsError) else ErrorCode.E_GUARDRAIL_BLOCK
+            message = e.message if isinstance(e, IlqsError) else "invalid ticket"
             log_error(log, code, "ticket action dropped", detail=str(e)[:300])
-            return {"type": "error", "error_code": str(code), "message": str(e)[:300]}
+            return {"type": "error", "error_code": str(code), "message": message[:300]}
         return view.model_dump(mode="json")
 
     def _backtest(self, a: dict[str, Any]) -> dict[str, Any]:

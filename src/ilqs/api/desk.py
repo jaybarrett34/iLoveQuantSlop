@@ -47,10 +47,9 @@ from ilqs.core.models import (
 from ilqs.core.settings import Settings
 from ilqs.guardrail.checks import Guardrail, GuardState, risk_usd
 from ilqs.guardrail.policy import AutoApprovePolicy
+from ilqs.llm.calibration import ConfidenceCalibration
 
 log = get_logger("api.desk")
-
-Calibrate = Callable[[float | None], float | None]
 
 
 class Desk:
@@ -62,8 +61,9 @@ class Desk:
         market: Live bar feed (for priming history).
         live: True when the broker sends real orders.
         events: Event log for every action.
-        calibrate: Stated confidence to calibrated confidence (None when no
-            calibrator is fitted, which keeps auto-approve shut).
+        calibrate: The server's stated-to-calibrated confidence map. With no
+            fitted calibrator it is the identity, labeled as such, and
+            auto-approve stays shut.
         clock: Current time. None means market time: one minute after the
             last bar seen, which keeps the synthetic desk inside its session.
     """
@@ -75,7 +75,7 @@ class Desk:
         market: MarketFeed,
         live: bool,
         events: EventLog,
-        calibrate: Calibrate = lambda _: None,
+        calibrate: ConfidenceCalibration | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.settings = settings
@@ -83,7 +83,7 @@ class Desk:
         self.market = market
         self.live = live
         self.events = events
-        self.calibrate = calibrate
+        self.calibrate = calibrate or ConfidenceCalibration()
         self.clock = clock
         self.orders = OrderManager(broker, ExecutionGate(settings.allow_execution, live), events)
         self.guardrail = Guardrail.from_settings(settings)
@@ -193,21 +193,21 @@ class Desk:
             source=source,
         )
 
-    def draft_ticket(
-        self, ticket: BracketOrder, confidence: float | None = None, calibrated: float | None = None
-    ) -> TicketView:
+    def draft_ticket(self, ticket: BracketOrder, confidence: float | None = None) -> TicketView:
         """Store, check and maybe auto-release a ticket.
+
+        Calibration happens here, on the server, and nowhere else: auto-approve
+        reads only a value a fitted calibrator produced.
 
         Args:
             ticket: The bracket.
-            confidence: The model's stated confidence, if any (calibrated here).
-            calibrated: An already calibrated confidence; wins over ``confidence``.
+            confidence: The stated confidence, if any.
 
         Returns:
             The ticket with its verdict, auto-approve decision and send result.
         """
         self.prime()
-        cal = calibrated if calibrated is not None else self.calibrate(confidence)
+        cal = self.calibrate(confidence)
         with self._lock:
             if self.orders.was_sent(ticket.client_id):
                 raise IlqsError(
@@ -218,11 +218,12 @@ class Desk:
                 "ticket_drafted",
                 **ticket.model_dump(mode="json"),
                 stated_confidence=confidence,
-                calibrated_confidence=cal,
+                calibrated_confidence=cal.value,
+                calibration=cal.method,
             )
             verdict = self._verdict(ticket)
             state = self.guard_state()
-            auto = self.policy.decide(verdict, cal, state.account, state.now)
+            auto = self.policy.decide(verdict, cal.trusted, state.account, state.now)
             submitted = None
             if auto.approve:
                 submitted = self._submit(ticket, OrderSource.AI_AUTO)
@@ -234,7 +235,8 @@ class Desk:
                 auto=auto,
                 risk_usd=risk_usd(ticket),
                 reward_usd=reward,
-                calibrated_confidence=cal,
+                calibrated_confidence=cal.value,
+                calibration=cal.method,
                 submitted=submitted,
             )
 
@@ -260,7 +262,7 @@ class Desk:
             raise IlqsError(
                 ErrorCode.E_GUARDRAIL_BLOCK, "invalid bracket", detail=str(e)[:300]
             ) from e
-        return self.draft_ticket(ticket, calibrated=req.calibrated_confidence)
+        return self.draft_ticket(ticket, confidence=req.confidence)
 
     def approve(self, client_id: str, ticket: BracketOrder | None = None) -> ApproveResult:
         """Human approval: re-run the guardrail on current state, then send.

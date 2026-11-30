@@ -201,7 +201,9 @@ class DraftRequest(Loose):
     stop_loss: float = Field(gt=0)
     take_profit: float = Field(gt=0)
     note: str = ""
-    calibrated_confidence: float | None = Field(default=None, ge=0, le=1)
+    confidence: float | None = Field(
+        default=None, ge=0, le=1, description="Stated confidence; the server calibrates it"
+    )
     source: OrderSource = OrderSource.HUMAN
     client_id: str | None = Field(default=None, pattern=CLIENT_ID)
 
@@ -223,6 +225,7 @@ class TicketView(Body):
     risk_usd: float
     reward_usd: float
     calibrated_confidence: float | None = None
+    calibration: Literal["isotonic", "identity"] = "identity"
     submitted: SubmitResponse | None = None
 
 

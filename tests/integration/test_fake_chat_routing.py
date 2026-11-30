@@ -61,3 +61,27 @@ def test_propose_opens_the_confirm_window_without_saving(fake_client, settings) 
 
 def test_chit_chat_calls_no_tool(fake_client) -> None:
     assert turn(fake_client, "how are you today") == ([], [])
+
+
+def test_redrafting_after_send_and_cancel_is_a_new_ticket(fake_client) -> None:
+    _, (first,) = turn(fake_client, "draft a short here")
+    cid = first["ticket"]["client_id"]
+    sent = fake_client.post("/orders/approve", json={"client_id": cid}).json()
+    assert sent["accepted"] is True
+    retry = fake_client.post("/orders/approve", json={"client_id": cid}).json()
+    assert retry["submitted"]["duplicate"] is True
+    fake_client.post("/orders/cancel_all")
+    _, (second,) = turn(fake_client, "draft a short here")
+    assert second["type"] == "ticket"
+    assert second["ticket"]["price"] == first["ticket"]["price"]
+    assert second["ticket"]["client_id"] != cid
+
+
+def test_a_ticket_error_names_its_code_once(fake_client) -> None:
+    _, (first,) = turn(fake_client, "draft a short here")
+    fake_client.post("/orders/approve", json={"client_id": first["ticket"]["client_id"]})
+    ctx = fake_client.app.state.ctx
+    (err,) = ctx.resolve_actions([{"type": "ticket", "ticket": first["ticket"]}])
+    assert err["type"] == "error"
+    assert err["error_code"] == "E_DUPLICATE_ORDER"
+    assert "E_DUPLICATE_ORDER" not in err["message"]

@@ -143,7 +143,8 @@ class DeskScriptProvider(FakeProvider):
         summary = out.get("summary") or {}
         trades = summary.get("trades")
         label = "Monte Carlo" if name == "run_monte_carlo" else "Replay"
-        return f"{label} of {out.get('strategy', 'the strategy')} finished with {trades} trades."
+        noun = "trade" if trades == 1 else "trades"
+        return f"{label} of {out.get('strategy', 'the strategy')} finished with {trades} {noun}."
 
     def _call(self, req: LLMRequest) -> tuple[str, dict[str, Any]]:
         if req.tag != "assistant":

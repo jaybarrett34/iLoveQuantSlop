@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from sklearn.isotonic import IsotonicRegression
@@ -107,6 +108,73 @@ class IsotonicCalibrator(_JsonModel):
 
     def set_state(self, state: dict[str, Any]) -> None:
         self._x, self._y = _array(state["x"]), _array(state["y"])
+
+
+CalibrationMethod = Literal["isotonic", "identity"]
+
+
+@dataclass(frozen=True)
+class CalibratedConfidence:
+    """A stated confidence after the server's calibration step.
+
+    Attributes:
+        value: The confidence to show (None when no confidence was stated).
+        method: ``isotonic`` when a fitted calibrator produced ``value``;
+            ``identity`` when none is fitted and ``value`` is the stated number,
+            unchanged and therefore uncalibrated.
+    """
+
+    value: float | None
+    method: CalibrationMethod
+
+    @property
+    def trusted(self) -> float | None:
+        """The value only if a fitted calibrator produced it; None otherwise.
+
+        Auto-approve reads this, so an uncalibrated (identity) number can never
+        release an order.
+        """
+        return self.value if self.method == "isotonic" else None
+
+
+class ConfidenceCalibration:
+    """Server-side map from stated to calibrated confidence.
+
+    Args:
+        calibrator: A fitted isotonic calibrator, or None for the identity map.
+
+    Report:
+        The app's "calibrated %" (M3). Only the server computes it; a client
+        cannot supply its own. Without a fitted calibrator the stated number is
+        passed through and labeled ``identity`` so nobody mistakes it for a
+        calibrated one.
+    """
+
+    def __init__(self, calibrator: IsotonicCalibrator | None = None) -> None:
+        if calibrator is not None and not calibrator.fitted:
+            raise IlqsError(ErrorCode.E_CONFIG, "calibrator is not fitted")
+        self.calibrator = calibrator
+
+    @classmethod
+    def load(cls, settings: Settings, name: str) -> ConfidenceCalibration:
+        """Load ``cache/calibration/<name>.json`` if it exists, else the identity map."""
+        path = calibration_path(settings, name)
+        if not path.exists():
+            return cls()
+        cal = IsotonicCalibrator()
+        cal.load(path)
+        return cls(cal)
+
+    @property
+    def method(self) -> CalibrationMethod:
+        """``isotonic`` with a fitted calibrator, else ``identity``."""
+        return "identity" if self.calibrator is None else "isotonic"
+
+    def __call__(self, stated: float | None) -> CalibratedConfidence:
+        """Calibrate one stated confidence (None stays None)."""
+        if stated is None or self.calibrator is None:
+            return CalibratedConfidence(stated, self.method)
+        return CalibratedConfidence(float(self.calibrator.apply([stated])[0]), self.method)
 
 
 def direction_sign(d: Direction | str) -> float:
