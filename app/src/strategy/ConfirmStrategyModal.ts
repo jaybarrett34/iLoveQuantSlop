@@ -85,7 +85,7 @@ export class ConfirmStrategyModal extends Modal {
       return;
     }
     try {
-      const res = await this.ctx.api.saveStrategy(this.yaml.value, true);
+      const res = await this.ctx.api.saveStrategy(this.yaml.value);
       const name = res.spec.name;
       this.ctx.toast(`Saved ${res.path ?? `strategies/${name}.yml`}`);
       this.ctx.journal("strategy", `Saved strategy ${name}`);

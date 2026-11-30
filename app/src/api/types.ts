@@ -1,13 +1,50 @@
 /**
  * Wire contracts between the app and the ilqs backend.
  *
- * Shapes mirror src/ilqs/core/models.py and src/ilqs/api/schemas.py (Pydantic, JSON
- * mode: datetimes are ISO 8601 strings, enums are their string values). The few
- * endpoints the PRD does not name yet (rubric, review queue, notes, label export,
- * offline switch) are marked "extension" and degrade gracefully when absent.
+ * The source of truth is src/ilqs/api/schemas.py (with the core models it reuses).
+ * Every interface here has exactly the fields of the Pydantic model of the same name
+ * (JSON mode: datetimes are ISO 8601 strings, enums are their string values).
+ * contract.json is generated from the Python side (`python -m ilqs.api.contract`) and
+ * scripts/check-contract.mjs fails `npm test` when an interface here drifts from it.
+ * App-only view types do not belong in this file.
  */
 
 export type IsoTime = string;
+
+// ── enums ───────────────────────────────────────────────────────────────────
+
+export type Side = "buy" | "sell";
+export type OrderType = "market" | "limit" | "stop";
+export type OrderSource = "human" | "ai_approved" | "ai_auto" | "strategy";
+export type FillReason = "entry" | "take_profit" | "stop_loss" | "flatten" | "session_end";
+export type Direction = "up" | "down" | "flat";
+export type AccountKind = "practice" | "combine" | "xfa" | "live_funded";
+export type BacktestMode = "prior_data" | "monte_carlo";
+export type ChatRole = "user" | "assistant" | "tool" | "system";
+export type ModelKind = "claude" | "gemini" | "openai_compat" | "ollama";
+
+// ── errors and health ───────────────────────────────────────────────────────
+
+export interface ErrorBody {
+  error_code: string;
+  message: string;
+  context?: Record<string, unknown>;
+}
+
+export interface HealthResponse {
+  status: "ok";
+  version: string;
+  provider: string;
+  broker: string;
+  offline: boolean;
+  execution_enabled: boolean;
+  live_broker: boolean;
+  components: Record<string, string>;
+}
+
+export interface OkResponse {
+  ok: boolean;
+}
 
 // ── market data ─────────────────────────────────────────────────────────────
 
@@ -22,35 +59,29 @@ export interface Bar {
 
 export interface BarsResponse {
   source: string;
+  timeframe: string;
   bars: Bar[];
 }
 
-export type MarketMessage =
-  | { type: "snapshot"; bars: Bar[] }
-  | { type: "bar"; bar: Bar }
-  | { type: "state"; state: DeskState }
-  | { type: "fill"; fill: Fill }
-  | { type: "end" };
-
-// ── LLM analysis ────────────────────────────────────────────────────────────
-
-export type Direction = "up" | "down" | "flat";
-
-export interface MarketCall {
-  direction: Direction;
-  confidence: number;
-  horizon_minutes: number;
-  rationale: string;
-  key_levels?: number[];
-  cited_sources?: string[];
+export interface StateMessage {
+  type: "state";
+  state: DeskState;
 }
 
-// ── orders, fills, trades ───────────────────────────────────────────────────
+export interface BarMessage {
+  type: "bar";
+  bar: Bar;
+}
 
-export type Side = "buy" | "sell";
-export type OrderType = "market" | "limit" | "stop";
-export type OrderSource = "human" | "ai_approved" | "ai_auto" | "strategy";
-export type FillReason = "entry" | "take_profit" | "stop_loss" | "flatten" | "session_end";
+export interface FillMessage {
+  type: "fill";
+  fill: Fill;
+}
+
+/** WS /ws/market: the desk state first, then bars, fills and new states. */
+export type MarketMessage = StateMessage | BarMessage | FillMessage;
+
+// ── orders, fills, trades ───────────────────────────────────────────────────
 
 export interface BracketOrder {
   client_id: string;
@@ -102,11 +133,8 @@ export interface GuardrailVerdict {
 
 export interface AutoApproveDecision {
   approve: boolean;
-  reasons?: string[];
-  [k: string]: unknown;
+  reasons: string[];
 }
-
-export type AccountKind = "practice" | "combine" | "xfa" | "live_funded";
 
 export interface AccountInfo {
   account_id: string;
@@ -127,6 +155,14 @@ export interface DeskState {
   account: AccountInfo | null;
 }
 
+export interface CancelAllResponse extends DeskState {
+  cancelled: number;
+}
+
+export interface FlattenResponse extends DeskState {
+  fills: Fill[];
+}
+
 export interface SubmitResponse {
   client_id: string;
   broker_order_id: string;
@@ -143,26 +179,41 @@ export interface DraftRequest {
   note?: string;
   calibrated_confidence?: number | null;
   source?: OrderSource;
-  client_id?: string;
+  client_id?: string | null;
 }
 
-export interface DraftResponse {
+/** POST /orders/draft, and the `ticket` ui_action. */
+export interface TicketView {
+  type: "ticket";
   ticket: BracketOrder;
   verdict: GuardrailVerdict;
   auto: AutoApproveDecision;
+  risk_usd: number;
+  reward_usd: number;
+  calibrated_confidence: number | null;
   submitted: SubmitResponse | null;
 }
 
-export interface ApproveResponse {
-  verdict: GuardrailVerdict;
-  submitted: SubmitResponse;
+export interface ApproveRequest {
+  client_id: string;
+  ticket?: BracketOrder | null;
 }
 
-export interface AutoApproveStatus {
+export interface ApproveResult {
+  accepted: boolean;
+  message: string;
+  verdict: GuardrailVerdict | null;
+  submitted: SubmitResponse | null;
+  error_code: string | null;
+  state: DeskState;
+}
+
+export interface RejectRequest {
+  client_id: string;
+}
+
+export interface SwitchRequest {
   enabled: boolean;
-  min_confidence: number;
-  max_per_day: number;
-  approved_today: number;
 }
 
 // ── strategies ──────────────────────────────────────────────────────────────
@@ -204,29 +255,30 @@ export interface StrategySpec {
   source?: "seed" | "user" | "assistant";
 }
 
-export interface StrategySummary {
-  name: string;
-  description: string;
-  version: number;
-  source: string;
-}
-
 /** GET /strategies/{name}: the parsed spec plus its YAML text. */
 export interface StrategyDoc {
   spec: StrategySpec;
   yaml: string;
 }
 
+export interface StrategyList {
+  strategies: StrategyDoc[];
+}
+
+export interface SaveStrategyRequest {
+  spec?: StrategySpec | null;
+  yaml?: string | null;
+}
+
 export interface SaveStrategyResponse {
-  saved: boolean;
+  ok: boolean;
+  name: string;
+  path: string;
   spec: StrategySpec;
   yaml: string;
-  path: string | null;
 }
 
 // ── backtests ───────────────────────────────────────────────────────────────
-
-export type BacktestMode = "prior_data" | "monte_carlo";
 
 export interface BacktestStats {
   trades: number;
@@ -239,6 +291,16 @@ export interface BacktestStats {
   null_p_value?: number | null;
 }
 
+export interface BacktestResult {
+  strategy: string;
+  mode: BacktestMode;
+  seed: number | null;
+  bars: number;
+  trades: Trade[];
+  equity: number[];
+  stats: BacktestStats;
+}
+
 export interface MonteCarloSummary {
   runs: number;
   seed: number;
@@ -249,35 +311,54 @@ export interface MonteCarloSummary {
   p5_run_usd: number;
   p50_run_usd: number;
   p95_run_usd: number;
-  shown_run?: { stats?: BacktestStats; trades?: Trade[]; strategy?: string };
+  shown_run: BacktestResult;
 }
 
 export interface BacktestStartPayload {
   mode: BacktestMode;
   strategy: string;
   bars_total: number;
-  seed?: number | null;
+  warmup_bars: number;
+  seed: number;
   date?: string | null;
+  simulated_fills: boolean;
 }
 
-interface EventBase {
+export interface BacktestErrorPayload {
+  error_code: string;
+  message: string;
+}
+
+export type BacktestEventKind =
+  "start" | "bar" | "order_placed" | "fill" | "trade_closed" | "summary" | "error";
+
+/** One message of WS /ws/backtest/{run_id}; `payload` depends on `kind` (see BacktestStep). */
+export interface BacktestEvent {
   run_id: string;
   seq: number;
+  kind: BacktestEventKind;
+  payload: Record<string, unknown>;
 }
 
-export type BacktestEvent =
-  | (EventBase & { kind: "start"; payload: BacktestStartPayload })
-  | (EventBase & { kind: "bar"; payload: Bar })
-  | (EventBase & { kind: "order_placed"; payload: BracketOrder })
-  | (EventBase & { kind: "fill"; payload: Fill })
-  | (EventBase & { kind: "trade_closed"; payload: Trade })
-  | (EventBase & { kind: "summary"; payload: BacktestStats | MonteCarloSummary })
-  | (EventBase & { kind: "error"; payload: { error_code: string; message: string } });
+type Step<K extends BacktestEventKind, P> = Omit<BacktestEvent, "kind" | "payload"> & {
+  kind: K;
+  payload: P;
+};
+
+/** A BacktestEvent with its payload typed by kind. */
+export type BacktestStep =
+  | Step<"start", BacktestStartPayload>
+  | Step<"bar", Bar>
+  | Step<"order_placed", BracketOrder & { placed_at?: IsoTime }>
+  | Step<"fill", Fill>
+  | Step<"trade_closed", Trade>
+  | Step<"summary", BacktestStats | MonteCarloSummary>
+  | Step<"error", BacktestErrorPayload>;
 
 export interface BacktestRequest {
   strategy: string;
   mode?: BacktestMode;
-  date?: string;
+  date?: string | null;
   seed?: number;
   runs?: number;
   speed?: number;
@@ -292,17 +373,38 @@ export interface BacktestStarted {
 
 // ── chat ────────────────────────────────────────────────────────────────────
 
-export type ChatRole = "user" | "assistant" | "tool" | "system";
-
 export interface ChatMessage {
   role: ChatRole;
   content: string;
 }
 
-export interface ToolCall {
+export interface ChatRequest {
+  text: string;
+  model?: string | null;
+  history?: ChatMessage[];
+  strategy?: string | null;
+  view?: "live" | "backtest" | null;
+}
+
+export interface ToolCallRecord {
+  id: string;
   name: string;
   args?: Record<string, unknown>;
-  ok?: boolean;
+  ok: boolean;
+  output?: unknown;
+  error_code?: string | null;
+  error?: string | null;
+  external?: boolean;
+  rerouted_from?: string | null;
+}
+
+export interface MarketCall {
+  direction: Direction;
+  confidence: number;
+  horizon_minutes: number;
+  rationale: string;
+  key_levels?: number[];
+  cited_sources?: string[];
 }
 
 export interface SignalAction {
@@ -312,70 +414,88 @@ export interface SignalAction {
   checks?: CheckResult[];
 }
 
-/** A drafted ticket: the backend's DraftResponse with a type tag. */
-export interface TicketAction extends DraftResponse {
-  type: "ticket";
-}
-
 export interface BacktestAction {
   type: "backtest";
   mode: BacktestMode;
   run_id: string;
-  strategy?: string;
-  date?: string;
+  strategy?: string | null;
+  date?: string | null;
+  seed?: number | null;
+  runs?: number | null;
+  tool?: string | null;
 }
 
 export interface ConfirmStrategyAction {
   type: "confirm_strategy";
   spec: StrategySpec;
-  yaml?: string;
+  yaml: string;
 }
 
-export type UiAction = SignalAction | TicketAction | BacktestAction | ConfirmStrategyAction;
-
-export interface ChatRequest {
-  text: string;
-  model?: string | null;
-  history: ChatMessage[];
+export interface ErrorAction {
+  type: "error";
+  error_code: string;
+  message: string;
 }
 
-export interface ChatTurn {
+export type UiAction =
+  TicketView | BacktestAction | ConfirmStrategyAction | SignalAction | ErrorAction;
+
+export interface ChatReply {
   messages: ChatMessage[];
-  tool_calls: ToolCall[];
+  tool_calls: ToolCallRecord[];
   ui_actions: UiAction[];
+  flags: string[];
+}
+
+export interface ChatSocketError {
+  type: "error";
+  error_code: string;
+  message: string;
 }
 
 // ── models and settings ─────────────────────────────────────────────────────
 
-export interface ModelInfo {
+export interface ModelEntry {
   name: string;
-  provider: string;
+  kind: ModelKind;
   model: string;
-  base_url?: string | null;
+  base_url: string | null;
   available: boolean;
   builtin: boolean;
+  detail: string;
 }
 
-export interface AddModelRequest {
+export interface ModelSettings {
+  models: ModelEntry[];
+  active: string;
+  offline: boolean;
+}
+
+export interface NewModel {
   name: string;
+  kind?: "openai_compat" | "ollama";
   base_url: string;
   model: string;
 }
 
+export interface ModelSettingsUpdate {
+  add?: NewModel | null;
+  active?: string | null;
+  offline?: boolean | null;
+}
+
+export interface OfflineState {
+  enabled: boolean;
+}
+
 // ── results ─────────────────────────────────────────────────────────────────
 
-/** Any results/<name>.json. ExperimentResults adds `headline`; others are free-form. */
-export type ResultJson = Record<string, unknown>;
-
-export interface HeadlineTest {
-  test: string;
-  null_hypothesis: string;
-  n: number;
-  p_value: number | null;
-  p_holm: number | null;
-  reject: boolean | null;
-  interpretation: string;
+export interface ResultsList {
+  results: string[];
 }
+
+/** GET /results/{name}: a results/<name>.json document as the eval runner wrote it. */
+export type ResultJson = Record<string, unknown>;
 
 // ── labels ──────────────────────────────────────────────────────────────────
 
@@ -407,15 +527,19 @@ export interface ReviewToScore {
   produced_by?: string;
 }
 
-/** Extension: GET /rubric. One entry per ReviewScores field. */
+export interface ReviewQueue {
+  items: ReviewToScore[];
+}
+
 export interface RubricDimension {
   key: ScoreKey;
   title: string;
+  fields: string[];
   question: string;
   anchors: Record<string, string>;
 }
 
-export interface Rubric {
+export interface RubricResponse {
   dimensions: RubricDimension[];
 }
 
@@ -424,29 +548,33 @@ export interface NoteRef {
   title: string;
 }
 
-export interface LabelsResponse {
+export interface NotesResponse {
+  notes: NoteRef[];
+}
+
+export interface LabelSets {
+  sets: string[];
+}
+
+/** GET /labels/{set}: CSV rows sorted by id, every cell as text, plus an `id` key. */
+export interface LabelRows {
   set: string;
   rows: Record<string, string>[];
 }
 
 export type LabelCell = string | number | boolean | null;
 
-export interface LabelSaveResponse {
-  set: string;
-  id: string;
-  rows: number;
+export interface LabelSaveRequest {
+  row: Record<string, LabelCell>;
 }
 
-export interface LabelExportResponse {
+export interface LabelSaveResult {
+  ok: boolean;
+  rows: number;
   path: string;
 }
 
-// ── health ──────────────────────────────────────────────────────────────────
-
-export interface Health {
-  status: "ok";
-  version: string;
-  components: Record<string, string>;
-  execution_enabled: boolean;
-  live_broker: boolean;
+export interface LabelExportResult {
+  ok: boolean;
+  path: string;
 }

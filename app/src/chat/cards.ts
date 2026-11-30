@@ -8,7 +8,7 @@ import type {
   Fill,
   MonteCarloSummary,
   SignalAction,
-  TicketAction,
+  TicketView,
   Trade,
 } from "../api/types";
 import { button, h } from "../lib/dom";
@@ -93,7 +93,7 @@ export class TicketCard {
 
   constructor(
     private readonly ctx: Ctx,
-    private readonly a: TicketAction,
+    private readonly a: TicketView,
   ) {
     const t = a.ticket;
     const entry = t.price ?? 0;

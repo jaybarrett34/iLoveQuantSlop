@@ -196,8 +196,10 @@ export function backtestEvents(runId, req) {
     mode: req.mode,
     strategy: req.strategy,
     bars_total: bars.length,
+    warmup_bars: 0,
     seed,
     date: req.date ?? null,
+    simulated_fills: true,
   });
   for (const [kind, payload] of shown.steps) push(kind, payload);
   if (!mc) {

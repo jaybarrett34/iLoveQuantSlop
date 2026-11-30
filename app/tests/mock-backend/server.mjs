@@ -1,7 +1,7 @@
 /**
  * Mock ilqs backend for UI development and the Playwright suite. It serves the routes of
- * PRD section 4.8 with the same JSON shapes as src/ilqs/api, plus the app's extension
- * routes (/rubric, /reviews/queue, /notes, /export/labels, /settings/offline).
+ * src/ilqs/api with the same wire contract (src/ilqs/api/schemas.py, mirrored in
+ * src/api/types.ts), including /rubric, /reviews/queue, /notes and /settings/offline.
  *
  * Env: MOCK_PORT (8765), MOCK_DATA_DIR (temp folder), MOCK_PACE_SECONDS (10, wall time of
  * one animated backtest), MOCK_BAR_MS (1000, live bar interval), MOCK_REPO (repo root,
@@ -103,17 +103,16 @@ function chatTurn(body) {
   if (mode) {
     const date = DATE_RE.exec(text)?.[1];
     const args = { strategy: name, ...(date ? { date } : {}) };
-    calls.push({
-      name: mode === "monte_carlo" ? "run_monte_carlo" : "replay_strategy",
-      args,
-      ok: true,
-    });
-    actions.push({ type: "backtest", mode, ...args, run_id: createJob({ ...args, mode }) });
+    const tool = mode === "monte_carlo" ? "run_monte_carlo" : "replay_strategy";
+    const runId = createJob({ ...args, mode });
+    calls.push(call(tool, args, { run_id: runId, mode, strategy: name }));
+    actions.push({ type: "backtest", mode, ...args, run_id: runId, tool });
     reply = `Running ${mode === "monte_carlo" ? "Monte Carlo" : "a replay"} of ${name}.`;
   } else if (/\b(buy|long|sell|short)\b/.test(low)) {
     const side = /\b(buy|long)\b/.test(low) ? "buy" : "sell";
-    calls.push({ name: "draft_order", args: { side }, ok: true });
-    actions.push({ type: "ticket", ...desk.suggest(side) });
+    const view = desk.suggest(side);
+    calls.push(call("draft_order", { side }, { ticket: view.ticket, sent: false }));
+    actions.push(view);
     reply = `Drafted a ${side} limit with a bracket. Review it before approving.`;
   } else if (/\b(propose|new strategy|idea)\b/.test(low)) {
     const spec = {
@@ -129,8 +128,8 @@ function chatTurn(body) {
       conditions: { regime: "trend", volatility: "any", session: "rth", notes: "" },
       source: "assistant",
     };
-    calls.push({ name: "propose_strategy", args: {}, ok: true });
-    actions.push({ type: "confirm_strategy", spec });
+    calls.push(call("propose_strategy", { spec }, { spec, saved: false }));
+    actions.push({ type: "confirm_strategy", spec, yaml: strategies.toYaml(spec) });
     reply = "Here is a strategy for you to confirm. Nothing is saved until you press Confirm.";
   } else {
     reply = `(fake model) I read your message: ${text.slice(0, 200)}`;
@@ -139,6 +138,22 @@ function chatTurn(body) {
     messages: [{ role: "assistant", content: reply }],
     tool_calls: calls,
     ui_actions: actions,
+    flags: [],
+  };
+}
+
+/** A ToolCallRecord for a successful call. */
+function call(name, args, output) {
+  return {
+    id: `call_${name}`,
+    name,
+    args,
+    ok: true,
+    output,
+    error_code: null,
+    error: null,
+    external: false,
+    rerouted_from: null,
   };
 }
 
@@ -165,9 +180,12 @@ const routes = [
     () => ({
       status: "ok",
       version: "0.1.0-mock",
-      components: { backend: "mock" },
+      provider: "fake",
+      broker: "MockDesk",
+      offline,
       execution_enabled: false,
       live_broker: false,
+      components: { backend: "mock" },
     }),
   ],
   [
@@ -175,21 +193,36 @@ const routes = [
     /^\/bars$/,
     (_m, _b, url) => ({
       source: "mock",
-      bars: desk.bars.slice(-Number(url.searchParams.get("minutes") ?? 390)),
+      timeframe: "1m",
+      bars: desk.bars.slice(-Number(url.searchParams.get("limit") ?? 390)),
     }),
   ],
   ["GET", /^\/state$/, () => desk.state()],
   ["POST", /^\/orders\/draft$/, (_m, b) => desk.draft(b)],
   ["POST", /^\/orders\/approve$/, (_m, b) => desk.approve(String(b.client_id ?? ""))],
-  ["POST", /^\/orders\/cancel_all$/, () => ({ cancelled: desk.cancelAll() })],
-  ["POST", /^\/orders\/flatten$/, () => ({ fills: desk.flatten() })],
-  ["GET", /^\/orders\/auto_approve$/, () => desk.autoStatus()],
   [
     "POST",
-    /^\/orders\/auto_approve$/,
+    /^\/orders\/cancel_all$/,
+    () => {
+      const cancelled = desk.cancelAll();
+      return { ...desk.state(), cancelled };
+    },
+  ],
+  [
+    "POST",
+    /^\/orders\/flatten$/,
+    () => {
+      const fills = desk.flatten();
+      return { ...desk.state(), fills };
+    },
+  ],
+  ["POST", /^\/orders\/reject$/, () => ({ ok: true })],
+  [
+    "POST",
+    /^\/settings\/auto_approve$/,
     (_m, b) => {
       desk.autoApprove = Boolean(b.enabled);
-      return desk.autoStatus();
+      return desk.state();
     },
   ],
   ["POST", /^\/chat$/, (_m, b) => chatTurn(b)],
@@ -210,13 +243,9 @@ const routes = [
   [
     "GET",
     /^\/strategies$/,
-    () =>
-      strategies.list().map((s) => ({
-        name: s.name,
-        description: s.description,
-        version: s.version ?? 1,
-        source: s.source ?? "user",
-      })),
+    () => ({
+      strategies: strategies.list().map((spec) => ({ spec, yaml: strategies.toYaml(spec) })),
+    }),
   ],
   [
     "GET",
@@ -231,11 +260,11 @@ const routes = [
     /^\/strategies$/,
     (_m, b) => {
       const spec = b.spec ? strategies.validate(b.spec) : strategies.fromYaml(String(b.yaml ?? ""));
-      const p = b.confirm ? strategies.save(spec) : null;
-      return { saved: p !== null, spec, yaml: strategies.toYaml(spec), path: p };
+      const p = strategies.save(spec);
+      return { ok: true, name: spec.name, path: p, spec, yaml: strategies.toYaml(spec) };
     },
   ],
-  ["GET", /^\/results$/, () => ({ names: results.names() })],
+  ["GET", /^\/results$/, () => ({ results: results.names() })],
   ["GET", /^\/results\/([^/]+)$/, (m) => results.get(decodeURIComponent(m[1]))],
   [
     "GET",
@@ -256,17 +285,21 @@ const routes = [
     "POST",
     /^\/labels\/([^/]+)$/,
     (m, b) => {
-      const row = b.row ?? {};
-      return {
-        set: m[1],
-        id: String(row.id ?? ""),
-        rows: labels.save(decodeURIComponent(m[1]), row),
-      };
+      const set = decodeURIComponent(m[1]);
+      const rows = labels.save(set, b.row ?? {});
+      return { ok: true, rows, path: path.join(labels.dir, `${set}.csv`) };
     },
   ],
-  ["GET", /^\/settings\/models$/, () => ({ models: models.list() })],
-  ["POST", /^\/settings\/models$/, (_m, b) => models.add(b)],
-  // extensions
+  ["GET", /^\/settings\/models$/, () => models.settings(offline)],
+  [
+    "POST",
+    /^\/settings\/models$/,
+    (_m, b) => {
+      models.update(b);
+      if (b.offline != null) offline = Boolean(b.offline);
+      return models.settings(offline);
+    },
+  ],
   ["GET", /^\/rubric$/, () => rubric],
   ["GET", /^\/reviews\/queue$/, () => ({ items: reviewQueue() })],
   ["GET", /^\/notes$/, () => ({ notes })],
@@ -277,6 +310,7 @@ const routes = [
       const scores = labels.read("review_scores");
       const qs = labels.read("rag_questions");
       return {
+        ok: true,
         path: results.write("labels_summary", {
           review_scores: scores.length,
           rag_questions: qs.length,
@@ -324,7 +358,7 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 
 function streamMarket(ws) {
-  ws.send(JSON.stringify({ type: "snapshot", bars: desk.bars.slice(-390) }));
+  ws.send(JSON.stringify({ type: "state", state: desk.state() }));
   const fn = (bar) => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ type: "bar", bar }));
   desk.listeners.add(fn);
   ws.on("close", () => desk.listeners.delete(fn));

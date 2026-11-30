@@ -1,123 +1,50 @@
 /**
  * The one typed client for the ilqs backend (PRD section 4.8). Every HTTP and WebSocket
- * call the renderer makes goes through this class.
- *
- * Extension endpoints (not yet in the PRD list) resolve to null when the backend
- * answers 404 or 405, so the UI can say "not available" instead of failing.
+ * call the renderer makes goes through this class, with the request and response types
+ * of the wire contract (src/api/types.ts, generated from src/ilqs/api/schemas.py).
  */
 
-import { ApiError, HttpTransport } from "./http";
+import { HttpTransport } from "./http";
 import { JsonSocket } from "./socket";
 import type {
-  AddModelRequest,
-  BacktestEvent,
+  ApproveResult,
   BacktestRequest,
   BacktestStarted,
+  BacktestStep,
   BarsResponse,
+  CancelAllResponse,
+  ChatReply,
   ChatRequest,
-  ChatTurn,
   DeskState,
   DraftRequest,
-  DraftResponse,
-  Fill,
-  Health,
+  FlattenResponse,
+  HealthResponse,
   LabelCell,
-  LabelExportResponse,
-  LabelSaveResponse,
-  LabelsResponse,
+  LabelExportResult,
+  LabelRows,
+  LabelSaveResult,
   MarketMessage,
-  ModelInfo,
+  ModelEntry,
+  ModelSettings,
+  NewModel,
+  NotesResponse,
   NoteRef,
+  OfflineState,
   ResultJson,
+  ResultsList,
+  ReviewQueue,
   ReviewToScore,
-  Rubric,
+  RubricResponse,
   SaveStrategyResponse,
   StrategyDoc,
-  StrategySummary,
+  StrategyList,
+  StrategySpec,
+  TicketView,
 } from "./types";
 
 export const DEFAULT_BACKEND_URL = "http://127.0.0.1:8765";
 
-/** null for "endpoint not there", rethrow anything else. */
-async function optional<T>(p: Promise<T>): Promise<T | null> {
-  try {
-    return await p;
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 404 || err.status === 405)) return null;
-    throw err;
-  }
-}
-
 const enc = encodeURIComponent;
-
-/** Result of a human approval, whichever envelope the backend used. */
-export interface ApproveOutcome {
-  accepted: boolean;
-  message: string;
-}
-
-function obj(raw: unknown): Record<string, unknown> {
-  return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-}
-
-/** Strategy list as summaries: accepts a bare summary list or {strategies: [{spec, yaml}]}. */
-export function toSummaries(raw: unknown): StrategySummary[] {
-  const list = Array.isArray(raw) ? raw : obj(raw).strategies;
-  if (!Array.isArray(list)) return [];
-  return list
-    .map((item) => {
-      const o = obj(item);
-      const spec = obj(o.spec ?? o);
-      return {
-        name: String(spec.name ?? ""),
-        description: String(spec.description ?? ""),
-        version: Number(spec.version ?? 1),
-        source: String(spec.source ?? "user"),
-      };
-    })
-    .filter((s) => s.name);
-}
-
-/**
- * A label row as strings with canonical id columns, whichever store wrote it:
- * review_id (or trade_id / id) and question_id (or id); note ids as a ";" list.
- */
-export function toLabelRow(raw: unknown): Record<string, string> {
-  const o = obj(raw);
-  const row: Record<string, string> = {};
-  for (const [k, v] of Object.entries(o)) {
-    row[k] = Array.isArray(v) ? v.join(";") : v == null ? "" : String(v);
-  }
-  const id = row.review_id || row.trade_id || row.id;
-  if (id && ("setup_read" in row || "review_id" in row || "trade_id" in row)) row.review_id = id;
-  if (row.question_id || "question" in row) row.question_id = row.question_id || row.id || "";
-  if (!row.relevant_note_ids && row.relevant_notes) row.relevant_note_ids = row.relevant_notes;
-  return row;
-}
-
-/** A queue item: either {review_id, review, trade} or a flat TradeReview with `trade`. */
-export function toReviewToScore(raw: unknown): ReviewToScore {
-  const o = obj(raw);
-  if (o.review && typeof o.review === "object") return o as unknown as ReviewToScore;
-  const review = o as unknown as ReviewToScore["review"];
-  return {
-    review_id: String(o.review_id ?? o.trade_id ?? ""),
-    review,
-    trade: obj(o.trade) as ReviewToScore["trade"],
-    produced_by: typeof o.produced_by === "string" ? o.produced_by : "",
-  };
-}
-
-/** {verdict, submitted} (PRD schema) or {accepted, message, ...}. */
-export function toApproveOutcome(raw: unknown): ApproveOutcome {
-  const o = obj(raw);
-  if (typeof o.accepted === "boolean") {
-    return { accepted: o.accepted, message: String(o.message ?? "") };
-  }
-  const sub = obj(o.submitted);
-  const id = sub.broker_order_id ? `, order ${String(sub.broker_order_id)}` : "";
-  return { accepted: Boolean(o.submitted), message: `Working at broker${id}` };
-}
 
 export class ApiClient {
   readonly http: HttpTransport;
@@ -127,141 +54,109 @@ export class ApiClient {
   }
 
   // ── desk ──────────────────────────────────────────────────────────────────
-  health(): Promise<Health> {
-    return this.http.get<Health>("/health", undefined, { timeoutMs: 2500 });
+  health(): Promise<HealthResponse> {
+    return this.http.get<HealthResponse>("/health", undefined, { timeoutMs: 2500 });
   }
   state(): Promise<DeskState> {
     return this.http.get<DeskState>("/state");
   }
   bars(minutes = 390): Promise<BarsResponse> {
-    return this.http.get<BarsResponse>("/bars", { minutes, limit: minutes, timeframe: "1m" });
+    return this.http.get<BarsResponse>("/bars", { limit: minutes, timeframe: "1m" });
   }
   marketSocket(): JsonSocket<MarketMessage> {
     return new JsonSocket<MarketMessage>(this.http.wsUrl("/ws/market"), { reconnect: true });
   }
 
   // ── orders ────────────────────────────────────────────────────────────────
-  draftOrder(req: DraftRequest): Promise<DraftResponse> {
-    return this.http.post<DraftResponse>("/orders/draft", req);
+  draftOrder(req: DraftRequest): Promise<TicketView> {
+    return this.http.post<TicketView>("/orders/draft", req);
   }
-  async approve(clientId: string): Promise<ApproveOutcome> {
-    return toApproveOutcome(
-      await this.http.post<unknown>("/orders/approve", { client_id: clientId }),
-    );
+  approve(clientId: string): Promise<ApproveResult> {
+    return this.http.post<ApproveResult>("/orders/approve", { client_id: clientId });
   }
-  async cancelAll(): Promise<{ cancelled: number | null }> {
-    const r = obj(await this.http.post<unknown>("/orders/cancel_all"));
-    return { cancelled: typeof r.cancelled === "number" ? r.cancelled : null };
+  cancelAll(): Promise<CancelAllResponse> {
+    return this.http.post<CancelAllResponse>("/orders/cancel_all");
   }
-  async flatten(): Promise<{ fills: Fill[] }> {
-    const r = obj(await this.http.post<unknown>("/orders/flatten"));
-    return { fills: Array.isArray(r.fills) ? (r.fills as Fill[]) : [] };
+  flatten(): Promise<FlattenResponse> {
+    return this.http.post<FlattenResponse>("/orders/flatten");
   }
-  /** POST /orders/auto_approve (PRD), falling back to /settings/auto_approve. Returns the new state. */
-  async setAutoApprove(enabled: boolean): Promise<boolean> {
-    const r =
-      (await optional(this.http.post<unknown>("/orders/auto_approve", { enabled }))) ??
-      (await this.http.post<unknown>("/settings/auto_approve", { enabled }));
-    const o = obj(r);
-    return Boolean(o.enabled ?? o.auto_approve);
+  /** Turn auto-approve on or off; returns the new desk state. */
+  setAutoApprove(enabled: boolean): Promise<DeskState> {
+    return this.http.post<DeskState>("/settings/auto_approve", { enabled });
   }
 
   // ── assistant ─────────────────────────────────────────────────────────────
-  chat(req: ChatRequest): Promise<ChatTurn> {
-    return this.http.post<ChatTurn>("/chat", req, { timeoutMs: 180_000 });
+  chat(req: ChatRequest): Promise<ChatReply> {
+    return this.http.post<ChatReply>("/chat", req, { timeoutMs: 180_000 });
   }
 
   // ── backtests ─────────────────────────────────────────────────────────────
   startBacktest(req: BacktestRequest): Promise<BacktestStarted> {
     return this.http.post<BacktestStarted>("/backtest", req);
   }
-  backtestSocket(runId: string): JsonSocket<BacktestEvent> {
-    return new JsonSocket<BacktestEvent>(this.http.wsUrl(`/ws/backtest/${enc(runId)}`));
+  backtestSocket(runId: string): JsonSocket<BacktestStep> {
+    return new JsonSocket<BacktestStep>(this.http.wsUrl(`/ws/backtest/${enc(runId)}`));
   }
 
   // ── strategies ────────────────────────────────────────────────────────────
-  async strategies(): Promise<StrategySummary[]> {
-    return toSummaries(await this.http.get<unknown>("/strategies"));
+  async strategies(): Promise<StrategySpec[]> {
+    return (await this.http.get<StrategyList>("/strategies")).strategies.map((d) => d.spec);
   }
   strategy(name: string): Promise<StrategyDoc> {
     return this.http.get<StrategyDoc>(`/strategies/${enc(name)}`);
   }
-  /** Validate only (confirm=false) or validate and write strategies/<name>.yml. */
-  async saveStrategy(yaml: string, confirm: boolean): Promise<SaveStrategyResponse> {
-    const r = obj(await this.http.post<unknown>("/strategies", { yaml, confirm }));
-    const spec = obj(r.spec) as unknown as SaveStrategyResponse["spec"];
-    const name = String(spec?.name ?? r.name ?? "");
-    const path = typeof r.path === "string" ? r.path : null;
-    return {
-      saved: Boolean(r.saved ?? r.ok ?? path),
-      spec: { ...spec, name },
-      yaml: typeof r.yaml === "string" ? r.yaml : yaml,
-      path,
-    };
+  /** The human's Confirm: validate the YAML and write strategies/<name>.yml. */
+  saveStrategy(yaml: string): Promise<SaveStrategyResponse> {
+    return this.http.post<SaveStrategyResponse>("/strategies", { yaml });
   }
 
   // ── results ───────────────────────────────────────────────────────────────
   async resultNames(): Promise<string[]> {
-    const r = obj(await this.http.get<unknown>("/results"));
-    const list = r.names ?? r.results;
-    return Array.isArray(list) ? list.map(String) : [];
+    return (await this.http.get<ResultsList>("/results")).results;
   }
   result(name: string): Promise<ResultJson> {
     return this.http.get<ResultJson>(`/results/${enc(name)}`);
   }
 
   // ── labels ────────────────────────────────────────────────────────────────
-  async labels(set: string): Promise<LabelsResponse> {
-    const r = obj(await this.http.get<unknown>(`/labels/${enc(set)}`));
-    const rows = Array.isArray(r.rows) ? r.rows.map(toLabelRow) : [];
-    return { set, rows };
+  labels(set: string): Promise<LabelRows> {
+    return this.http.get<LabelRows>(`/labels/${enc(set)}`);
   }
-  saveLabel(set: string, row: Record<string, LabelCell>): Promise<LabelSaveResponse> {
-    return this.http.post<LabelSaveResponse>(`/labels/${enc(set)}`, { row });
+  saveLabel(set: string, row: Record<string, LabelCell>): Promise<LabelSaveResult> {
+    return this.http.post<LabelSaveResult>(`/labels/${enc(set)}`, { row });
   }
-  /** Extension: the rubric text parsed per dimension. */
-  rubric(): Promise<Rubric | null> {
-    return optional(this.http.get<Rubric>("/rubric"));
+  rubric(): Promise<RubricResponse> {
+    return this.http.get<RubricResponse>("/rubric");
   }
-  /** Extension: labels/reviews_to_score.jsonl. */
-  async reviewQueue(): Promise<ReviewToScore[] | null> {
-    const r = await optional(this.http.get<unknown>("/reviews/queue"));
-    if (r === null) return null;
-    const items = obj(r).items;
-    return Array.isArray(items) ? items.map(toReviewToScore) : [];
+  /** labels/reviews_to_score.jsonl, in queue order. */
+  async reviewQueue(): Promise<ReviewToScore[]> {
+    return (await this.http.get<ReviewQueue>("/reviews/queue")).items;
   }
-  /** Extension: corpus/notes ids and titles. */
-  async notes(): Promise<NoteRef[] | null> {
-    const r = await optional(this.http.get<{ notes: NoteRef[] }>("/notes"));
-    return r ? r.notes : null;
+  /** corpus/notes ids and titles. */
+  async notes(): Promise<NoteRef[]> {
+    return (await this.http.get<NotesResponse>("/notes")).notes;
   }
-  /** Extension: writes results/labels_summary.json. */
-  exportLabels(): Promise<LabelExportResponse | null> {
-    return optional(this.http.post<LabelExportResponse>("/export/labels"));
+  /** Writes results/labels_summary.json. */
+  exportLabels(): Promise<LabelExportResult> {
+    return this.http.post<LabelExportResult>("/export/labels");
   }
 
   // ── settings ──────────────────────────────────────────────────────────────
-  async models(): Promise<ModelInfo[]> {
-    return (await this.http.get<{ models: ModelInfo[] }>("/settings/models")).models;
+  async models(): Promise<ModelEntry[]> {
+    return (await this.http.get<ModelSettings>("/settings/models")).models;
   }
-  /**
-   * Add an OpenAI-compatible model. Sends the PRD body; if the backend answers with the
-   * whole settings object instead of the new model, it expects {add, active}, so resend.
-   */
-  async addModel(req: AddModelRequest): Promise<ModelInfo> {
-    let r = obj(await this.http.post<unknown>("/settings/models", req));
-    if (!r.name) {
-      const add = { ...req, kind: "openai_compat" };
-      r = obj(await this.http.post<unknown>("/settings/models", { add, active: req.name }));
-      const list = Array.isArray(r.models) ? (r.models as ModelInfo[]) : [];
-      const hit = list.find((m) => m.name === req.name);
-      if (!hit) throw new Error("the backend did not register the model");
-      return hit;
-    }
-    return r as unknown as ModelInfo;
+  /** Register an OpenAI-compatible model and make it the active one. */
+  async addModel(m: NewModel): Promise<ModelEntry> {
+    const res = await this.http.post<ModelSettings>("/settings/models", {
+      add: m,
+      active: m.name,
+    });
+    const hit = res.models.find((x) => x.name === m.name);
+    if (!hit) throw new Error("the backend did not register the model");
+    return hit;
   }
-  /** Extension: cache-only mode for every provider. */
-  setOffline(enabled: boolean): Promise<{ enabled: boolean } | null> {
-    return optional(this.http.post<{ enabled: boolean }>("/settings/offline", { enabled }));
+  /** Cache-only mode for every provider. */
+  setOffline(enabled: boolean): Promise<OfflineState> {
+    return this.http.post<OfflineState>("/settings/offline", { enabled });
   }
 }

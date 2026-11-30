@@ -85,7 +85,19 @@ export class MockDesk {
     const auto = { approve, reasons: approve ? [] : ["auto-approve off or below threshold"] };
     const submitted = approve ? this.submit(ticket, "ai_auto") : null;
     if (approve) this.approvedToday += 1;
-    return { ticket, verdict, auto, submitted };
+    const tickUsd = 2; // MNQ: 0.25 points x $0.50 per tick
+    const risk = Math.abs(ticket.price - ticket.stop_loss) * tickUsd * ticket.qty;
+    const reward = Math.abs(ticket.take_profit - ticket.price) * tickUsd * ticket.qty;
+    return {
+      type: "ticket",
+      ticket,
+      verdict,
+      auto,
+      risk_usd: risk,
+      reward_usd: reward,
+      calibrated_confidence: conf,
+      submitted,
+    };
   }
 
   suggest(side) {
@@ -115,14 +127,31 @@ export class MockDesk {
     };
   }
 
+  /** ApproveResult: refused tickets come back with accepted false, never sent. */
   approve(clientId) {
     const t = this.drafts.get(clientId);
     if (!t) throw new HttpError(404, "E_DATA_MISSING", "no such ticket");
     const checks = this.checks(t);
     const verdict = { passed: checks.every((c) => c.passed), checks };
-    if (!verdict.passed)
-      throw new HttpError(409, "E_GUARDRAIL_BLOCK", "guardrail blocked the ticket");
-    return { verdict, submitted: this.submit(t, t.source === "human" ? "human" : "ai_approved") };
+    if (!verdict.passed) {
+      return {
+        accepted: false,
+        message: "guardrail blocked the ticket",
+        verdict,
+        submitted: null,
+        error_code: "E_GUARDRAIL_BLOCK",
+        state: this.state(),
+      };
+    }
+    const submitted = this.submit(t, t.source === "human" ? "human" : "ai_approved");
+    return {
+      accepted: true,
+      message: `Working at broker, order ${submitted.broker_order_id}`,
+      verdict,
+      submitted,
+      error_code: null,
+      state: this.state(),
+    };
   }
 
   cancelAll() {
@@ -164,15 +193,6 @@ export class MockDesk {
         balance: 50000,
         can_trade: true,
       },
-    };
-  }
-
-  autoStatus() {
-    return {
-      enabled: this.autoApprove,
-      min_confidence: 0.6,
-      max_per_day: 5,
-      approved_today: this.approvedToday,
     };
   }
 }

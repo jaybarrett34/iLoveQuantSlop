@@ -49,7 +49,7 @@ export function parseRubric(text) {
     const question = /^Question: (.+)$/m.exec(part)?.[1]?.trim() ?? "";
     const anchors = {};
     for (const m of part.matchAll(/^- ([1-5]): (.+)$/gm)) anchors[m[1]] = m[2].trim();
-    if (title) dims.push({ key, title, question, anchors });
+    if (title) dims.push({ key, title, fields: [key], question, anchors });
   }
   return { dimensions: dims };
 }

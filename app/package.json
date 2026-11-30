@@ -35,10 +35,11 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "start": "npm run build && electron .",
     "mock": "node tests/mock-backend/server.mjs",
-    "test": "npm run build && node scripts/run-playwright.mjs",
+    "test": "node scripts/check-contract.mjs && npm run build && node scripts/run-playwright.mjs",
     "test:only": "node scripts/run-playwright.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.tests.json",
     "lint": "eslint . && prettier --check .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "check:contract": "node scripts/check-contract.mjs"
   }
 }

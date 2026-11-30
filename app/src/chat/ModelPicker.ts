@@ -1,13 +1,29 @@
 /** Model pill with a dropdown (Claude, Gemini, added models, "+ Add model"). */
 
 import type { Ctx } from "../app/context";
-import type { AddModelRequest, ModelInfo } from "../api/types";
+import type { ModelEntry, NewModel } from "../api/types";
 import { Modal } from "../components/Modal";
 import { Segmented, button, h, replace } from "../lib/dom";
 
-const BUILTINS: ModelInfo[] = [
-  { name: "claude", provider: "claude_cli", model: "", available: true, builtin: true },
-  { name: "gemini", provider: "gemini", model: "", available: false, builtin: true },
+const BUILTINS: ModelEntry[] = [
+  {
+    name: "claude",
+    kind: "claude",
+    model: "",
+    base_url: null,
+    available: true,
+    builtin: true,
+    detail: "",
+  },
+  {
+    name: "gemini",
+    kind: "gemini",
+    model: "",
+    base_url: null,
+    available: false,
+    builtin: true,
+    detail: "",
+  },
 ];
 
 /** Internal test model; never offered in the picker. */
@@ -19,7 +35,8 @@ export function displayName(name: string): string {
   return name;
 }
 
-function unavailableReason(m: ModelInfo): string {
+function unavailableReason(m: ModelEntry): string {
+  if (m.detail) return m.detail;
   if (m.name === "gemini") return "needs GEMINI_API_KEY";
   if (m.name === "claude") return "claude CLI not found";
   return "unavailable";
@@ -27,7 +44,7 @@ function unavailableReason(m: ModelInfo): string {
 
 export class ModelPicker {
   readonly el: HTMLElement;
-  private models: ModelInfo[] = BUILTINS;
+  private models: ModelEntry[] = BUILTINS;
   private readonly pill: HTMLButtonElement;
   private readonly menu: HTMLElement;
   private readonly addDialog: AddModelDialog;
@@ -65,7 +82,7 @@ export class ModelPicker {
     }
   }
 
-  private async add(m: AddModelRequest): Promise<string | null> {
+  private async add(m: NewModel): Promise<string | null> {
     try {
       const info = await this.ctx.api.addModel(m);
       await this.load();
@@ -128,7 +145,7 @@ class AddModelDialog extends Modal {
   private readonly kind: Segmented<Kind>;
   private readonly err: HTMLElement;
 
-  constructor(private readonly onSave: (m: AddModelRequest) => Promise<string | null>) {
+  constructor(private readonly onSave: (m: NewModel) => Promise<string | null>) {
     super("Add model", "dialog-sm");
     const field = (label: string, input: HTMLInputElement) =>
       h("label", { class: "field" }, h("span", { text: label }), input);
@@ -169,8 +186,9 @@ class AddModelDialog extends Modal {
   }
 
   private async save(): Promise<void> {
-    const m: AddModelRequest = {
+    const m: NewModel = {
       name: this.name.value.trim(),
+      kind: "openai_compat",
       base_url: this.baseUrl.value.trim(),
       model: this.model.value.trim(),
     };

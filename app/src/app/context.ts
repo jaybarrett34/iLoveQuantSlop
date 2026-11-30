@@ -39,7 +39,6 @@ export type AppEvents = {
   journal: JournalEntry;
   "strategies-changed": string | null;
   toast: { text: string; tone?: "info" | "error" };
-  "live-snapshot": Bar[];
   "live-bar": Bar;
 };
 
@@ -137,8 +136,7 @@ export class BackendLink {
     if (this.socket) return;
     const s = this.ctx.api.marketSocket();
     s.onMessage((m) => {
-      if (m.type === "snapshot") this.ctx.bus.emit("live-snapshot", m.bars);
-      else if (m.type === "bar") this.ctx.bus.emit("live-bar", m.bar);
+      if (m.type === "bar") this.ctx.bus.emit("live-bar", m.bar);
       else if (m.type === "state") this.ctx.desk.set(m.state);
       else if (m.type === "fill") this.ctx.journal("fill", fillText(m.fill), m.fill.ts);
     });

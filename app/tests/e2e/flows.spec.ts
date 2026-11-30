@@ -1,17 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import {
-  assistant,
-  chartBars,
-  expect,
-  liveOrders,
-  needsScriptedChat,
-  send,
-  shot,
-  tab,
-  test,
-} from "./fixtures";
+import { assistant, chartBars, expect, liveOrders, send, shot, tab, test } from "./fixtures";
 
 interface DeskState {
   working: { client_id: string; side: string; price: number }[];
@@ -39,7 +29,6 @@ async function waitForBacktest(page: Page): Promise<void> {
 }
 
 test("Approve limit on a ticket reaches the paper broker", async ({ page, backend }) => {
-  needsScriptedChat(backend);
   await draftAndApprove(page);
   const working = liveOrders(page).getByLabel("Working");
   await expect(working).toContainText("Buy 1 @");
@@ -50,7 +39,6 @@ test("Approve limit on a ticket reaches the paper broker", async ({ page, backen
 });
 
 test("Reject leaves the broker untouched", async ({ page, backend }) => {
-  needsScriptedChat(backend);
   await send(page, "sell here");
   const ticket = assistant(page).getByRole("article", { name: "Order ticket" }).last();
   await ticket.getByRole("button", { name: "Reject" }).click();
@@ -58,8 +46,7 @@ test("Reject leaves the broker untouched", async ({ page, backend }) => {
   expect((await backend.get<DeskState>("/state")).working).toHaveLength(0);
 });
 
-test("switching tabs keeps the chart and the working orders", async ({ page, backend }) => {
-  needsScriptedChat(backend);
+test("switching tabs keeps the chart and the working orders", async ({ page }) => {
   await expect.poll(() => chartBars(page, "Live chart")).toBeGreaterThan(100);
   await draftAndApprove(page);
   const before = await chartBars(page, "Live chart");
@@ -99,15 +86,13 @@ test("replay animates to completion and draws trade boxes", async ({ page }) => 
   await shot(page, "flow-replay");
 });
 
-test("the Replay a strategy prompt starts a replay from the chat", async ({ page, backend }) => {
-  needsScriptedChat(backend);
+test("the Replay a strategy prompt starts a replay from the chat", async ({ page }) => {
   await assistant(page).getByRole("button", { name: "Replay a strategy" }).click();
   await waitForBacktest(page);
   expect(await chartBars(page, "Backtest chart")).toBeGreaterThan(0);
 });
 
-test("Monte Carlo shows one simulated session and a summary card", async ({ page, backend }) => {
-  needsScriptedChat(backend);
+test("Monte Carlo shows one simulated session and a summary card", async ({ page }) => {
   await assistant(page).getByRole("button", { name: "Run Monte Carlo" }).click();
   await waitForBacktest(page);
   const card = assistant(page).getByRole("article", { name: "Monte Carlo summary" });
@@ -137,7 +122,6 @@ test("strategy confirm window saves the YAML", async ({ page, backend }) => {
 });
 
 test("an assistant proposal opens the confirm window", async ({ page, backend }) => {
-  needsScriptedChat(backend);
   await send(page, "propose a new strategy for the open");
   const dlg = page.getByRole("dialog", { name: /Confirm strategy/ });
   await expect(dlg.getByRole("textbox", { name: "Strategy YAML" })).toHaveValue(
@@ -228,7 +212,6 @@ test("+ Add model registers an OpenAI-compatible endpoint", async ({ page, backe
 });
 
 test("Cancel all and Flatten clear the working orders", async ({ page, backend }) => {
-  needsScriptedChat(backend);
   await draftAndApprove(page);
   await liveOrders(page).getByRole("button", { name: "Cancel all" }).click();
   await expect(liveOrders(page).getByLabel("Working")).toHaveText("None");

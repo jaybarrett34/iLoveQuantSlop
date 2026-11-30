@@ -5,3 +5,4 @@ test-results
 playwright-report
 package-lock.json
 src/styles/industry-light.reference.css
+src/api/contract.json

@@ -10,10 +10,10 @@ import type { Ctx } from "../app/context";
 import type { JsonSocket } from "../api/socket";
 import type {
   BacktestAction,
-  BacktestEvent,
   BacktestMode,
   BacktestStartPayload,
   BacktestStats,
+  BacktestStep,
   BracketOrder,
   Fill,
   MonteCarloSummary,
@@ -34,7 +34,7 @@ export interface BacktestSink {
 }
 
 export class BacktestPlayer {
-  private socket: JsonSocket<BacktestEvent> | null = null;
+  private socket: JsonSocket<BacktestStep> | null = null;
   private barTimes: number[] = [];
   private orders = new Map<string, BracketOrder>();
   private zones = new Map<string, TradeZone>();
@@ -85,12 +85,20 @@ export class BacktestPlayer {
     this.trades = [];
     this.done = false;
     this.firstOpen = 0;
-    this.info = { mode, strategy: "", bars_total: 0 };
+    this.info = {
+      mode,
+      strategy: "",
+      bars_total: 0,
+      warmup_bars: 0,
+      seed: 0,
+      date: null,
+      simulated_fills: true,
+    };
     this.panel.backtest.reset();
     this.panel.zonesLegend.textContent = "0";
   }
 
-  private onEvent(ev: BacktestEvent): void {
+  private onEvent(ev: BacktestStep): void {
     if (ev.run_id && ev.run_id !== this.runId) return;
     switch (ev.kind) {
       case "start":

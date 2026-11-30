@@ -115,13 +115,6 @@ export class ChartPanel {
     this.backtest = new PriceChart(this.btHost);
 
     ctx.whenUp(() => void this.loadHistory());
-    ctx.bus.on("live-snapshot", (bars) => {
-      if (this.loaded || !bars.length) return;
-      this.book.load(bars);
-      this.live.setBars(this.book.all(this.tfMinutes));
-      this.loaded = true;
-      this.render();
-    });
     ctx.bus.on("live-bar", (b) => {
       this.book.push(b);
       const cur = this.book.current(this.tfMinutes);

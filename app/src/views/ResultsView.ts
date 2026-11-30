@@ -7,7 +7,7 @@
  */
 
 import type { Ctx } from "../app/context";
-import type { HeadlineTest, ResultJson } from "../api/types";
+import type { ResultJson } from "../api/types";
 import { button, h, replace } from "../lib/dom";
 
 const TITLES: Record<string, string> = {
@@ -33,6 +33,17 @@ function fmtNum(v: number): string {
 
 function fmtP(v: number | null): string {
   return v === null ? "not run" : v < 0.001 ? "below 0.001" : v.toFixed(3);
+}
+
+/** One row of an ExperimentResults `headline` list (results/*.json written by the eval runner). */
+interface HeadlineTest {
+  test: string;
+  null_hypothesis: string;
+  n: number;
+  p_value: number | null;
+  p_holm: number | null;
+  reject: boolean | null;
+  interpretation: string;
 }
 
 function isHeadline(v: unknown): v is HeadlineTest[] {

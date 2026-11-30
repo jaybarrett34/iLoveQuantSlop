@@ -1,0 +1,941 @@
+{
+  "source": "src/ilqs/api/schemas.py",
+  "regenerate": "python -m ilqs.api.contract",
+  "models": {
+    "AccountInfo": {
+      "fields": [
+        "account_id",
+        "name",
+        "kind",
+        "balance",
+        "can_trade"
+      ],
+      "required": [
+        "account_id",
+        "name",
+        "kind",
+        "balance",
+        "can_trade"
+      ]
+    },
+    "ApproveRequest": {
+      "fields": [
+        "client_id",
+        "ticket"
+      ],
+      "required": [
+        "client_id"
+      ]
+    },
+    "ApproveResult": {
+      "fields": [
+        "accepted",
+        "message",
+        "verdict",
+        "submitted",
+        "error_code",
+        "state"
+      ],
+      "required": [
+        "accepted",
+        "message",
+        "state"
+      ]
+    },
+    "AutoApproveDecision": {
+      "fields": [
+        "approve",
+        "reasons"
+      ],
+      "required": [
+        "approve",
+        "reasons"
+      ]
+    },
+    "BacktestAction": {
+      "fields": [
+        "type",
+        "mode",
+        "run_id",
+        "strategy",
+        "date",
+        "seed",
+        "runs",
+        "tool"
+      ],
+      "required": [
+        "mode",
+        "run_id"
+      ]
+    },
+    "BacktestErrorPayload": {
+      "fields": [
+        "error_code",
+        "message"
+      ],
+      "required": [
+        "error_code",
+        "message"
+      ]
+    },
+    "BacktestEvent": {
+      "fields": [
+        "run_id",
+        "seq",
+        "kind",
+        "payload"
+      ],
+      "required": [
+        "run_id",
+        "seq",
+        "kind"
+      ]
+    },
+    "BacktestRequest": {
+      "fields": [
+        "strategy",
+        "mode",
+        "date",
+        "seed",
+        "runs",
+        "speed"
+      ],
+      "required": [
+        "strategy"
+      ]
+    },
+    "BacktestResult": {
+      "fields": [
+        "strategy",
+        "mode",
+        "seed",
+        "bars",
+        "trades",
+        "equity",
+        "stats"
+      ],
+      "required": [
+        "strategy",
+        "mode",
+        "seed",
+        "bars",
+        "trades",
+        "equity",
+        "stats"
+      ]
+    },
+    "BacktestStartPayload": {
+      "fields": [
+        "mode",
+        "strategy",
+        "bars_total",
+        "warmup_bars",
+        "seed",
+        "date",
+        "simulated_fills"
+      ],
+      "required": [
+        "mode",
+        "strategy",
+        "bars_total",
+        "warmup_bars",
+        "seed",
+        "simulated_fills"
+      ]
+    },
+    "BacktestStarted": {
+      "fields": [
+        "run_id",
+        "mode",
+        "strategy",
+        "ws_path"
+      ],
+      "required": [
+        "run_id",
+        "mode",
+        "strategy",
+        "ws_path"
+      ]
+    },
+    "BacktestStats": {
+      "fields": [
+        "trades",
+        "wins",
+        "win_rate",
+        "net_usd",
+        "avg_usd",
+        "profit_factor",
+        "max_drawdown_usd",
+        "null_p_value"
+      ],
+      "required": [
+        "trades",
+        "wins",
+        "win_rate",
+        "net_usd",
+        "avg_usd",
+        "profit_factor",
+        "max_drawdown_usd"
+      ]
+    },
+    "Bar": {
+      "fields": [
+        "ts",
+        "o",
+        "h",
+        "l",
+        "c",
+        "v"
+      ],
+      "required": [
+        "ts",
+        "o",
+        "h",
+        "l",
+        "c"
+      ]
+    },
+    "BarMessage": {
+      "fields": [
+        "type",
+        "bar"
+      ],
+      "required": [
+        "bar"
+      ]
+    },
+    "BarsResponse": {
+      "fields": [
+        "source",
+        "timeframe",
+        "bars"
+      ],
+      "required": [
+        "source",
+        "timeframe",
+        "bars"
+      ]
+    },
+    "BracketOrder": {
+      "fields": [
+        "client_id",
+        "side",
+        "qty",
+        "type",
+        "price",
+        "stop_loss",
+        "take_profit",
+        "source",
+        "note"
+      ],
+      "required": [
+        "client_id",
+        "side",
+        "qty",
+        "stop_loss",
+        "take_profit"
+      ]
+    },
+    "CancelAllResponse": {
+      "fields": [
+        "last_price",
+        "position_qty",
+        "position_avg",
+        "working",
+        "day_pnl_usd",
+        "auto_approve",
+        "auto_approved_today",
+        "account",
+        "cancelled"
+      ],
+      "required": [
+        "last_price",
+        "position_qty",
+        "position_avg",
+        "working",
+        "day_pnl_usd",
+        "auto_approve",
+        "auto_approved_today",
+        "account",
+        "cancelled"
+      ]
+    },
+    "ChatMessage": {
+      "fields": [
+        "role",
+        "content"
+      ],
+      "required": [
+        "role",
+        "content"
+      ]
+    },
+    "ChatReply": {
+      "fields": [
+        "messages",
+        "tool_calls",
+        "ui_actions",
+        "flags"
+      ],
+      "required": [
+        "messages"
+      ]
+    },
+    "ChatRequest": {
+      "fields": [
+        "text",
+        "model",
+        "history",
+        "strategy",
+        "view"
+      ],
+      "required": [
+        "text"
+      ]
+    },
+    "ChatSocketError": {
+      "fields": [
+        "type",
+        "error_code",
+        "message"
+      ],
+      "required": [
+        "error_code",
+        "message"
+      ]
+    },
+    "CheckResult": {
+      "fields": [
+        "name",
+        "passed",
+        "reason"
+      ],
+      "required": [
+        "name",
+        "passed",
+        "reason"
+      ]
+    },
+    "ConfirmStrategyAction": {
+      "fields": [
+        "type",
+        "spec",
+        "yaml"
+      ],
+      "required": [
+        "spec",
+        "yaml"
+      ]
+    },
+    "DeskState": {
+      "fields": [
+        "last_price",
+        "position_qty",
+        "position_avg",
+        "working",
+        "day_pnl_usd",
+        "auto_approve",
+        "auto_approved_today",
+        "account"
+      ],
+      "required": [
+        "last_price",
+        "position_qty",
+        "position_avg",
+        "working",
+        "day_pnl_usd",
+        "auto_approve",
+        "auto_approved_today",
+        "account"
+      ]
+    },
+    "DraftRequest": {
+      "fields": [
+        "side",
+        "qty",
+        "price",
+        "stop_loss",
+        "take_profit",
+        "note",
+        "calibrated_confidence",
+        "source",
+        "client_id"
+      ],
+      "required": [
+        "side",
+        "price",
+        "stop_loss",
+        "take_profit"
+      ]
+    },
+    "EntryRule": {
+      "fields": [
+        "when",
+        "side",
+        "order",
+        "price"
+      ],
+      "required": [
+        "when"
+      ]
+    },
+    "ErrorAction": {
+      "fields": [
+        "type",
+        "error_code",
+        "message"
+      ],
+      "required": [
+        "error_code",
+        "message"
+      ]
+    },
+    "ErrorBody": {
+      "fields": [
+        "error_code",
+        "message",
+        "context"
+      ],
+      "required": [
+        "error_code",
+        "message"
+      ]
+    },
+    "ExitRule": {
+      "fields": [
+        "stop_atr_mult",
+        "stop_ticks",
+        "stop_clamp_ticks",
+        "target_r",
+        "flat_by_ct"
+      ],
+      "required": []
+    },
+    "Fill": {
+      "fields": [
+        "client_id",
+        "ts",
+        "side",
+        "qty",
+        "price",
+        "reason"
+      ],
+      "required": [
+        "client_id",
+        "ts",
+        "side",
+        "qty",
+        "price",
+        "reason"
+      ]
+    },
+    "FillMessage": {
+      "fields": [
+        "type",
+        "fill"
+      ],
+      "required": [
+        "fill"
+      ]
+    },
+    "FlattenResponse": {
+      "fields": [
+        "last_price",
+        "position_qty",
+        "position_avg",
+        "working",
+        "day_pnl_usd",
+        "auto_approve",
+        "auto_approved_today",
+        "account",
+        "fills"
+      ],
+      "required": [
+        "last_price",
+        "position_qty",
+        "position_avg",
+        "working",
+        "day_pnl_usd",
+        "auto_approve",
+        "auto_approved_today",
+        "account",
+        "fills"
+      ]
+    },
+    "GuardrailVerdict": {
+      "fields": [
+        "passed",
+        "checks"
+      ],
+      "required": [
+        "passed",
+        "checks"
+      ]
+    },
+    "HealthResponse": {
+      "fields": [
+        "status",
+        "version",
+        "provider",
+        "broker",
+        "offline",
+        "execution_enabled",
+        "live_broker",
+        "components"
+      ],
+      "required": [
+        "version",
+        "provider",
+        "broker",
+        "offline",
+        "execution_enabled",
+        "live_broker",
+        "components"
+      ]
+    },
+    "LabelExportResult": {
+      "fields": [
+        "ok",
+        "path"
+      ],
+      "required": [
+        "ok",
+        "path"
+      ]
+    },
+    "LabelRows": {
+      "fields": [
+        "set",
+        "rows"
+      ],
+      "required": [
+        "set",
+        "rows"
+      ]
+    },
+    "LabelSaveRequest": {
+      "fields": [
+        "row"
+      ],
+      "required": [
+        "row"
+      ]
+    },
+    "LabelSaveResult": {
+      "fields": [
+        "ok",
+        "rows",
+        "path"
+      ],
+      "required": [
+        "ok",
+        "rows",
+        "path"
+      ]
+    },
+    "LabelSets": {
+      "fields": [
+        "sets"
+      ],
+      "required": [
+        "sets"
+      ]
+    },
+    "MarketCall": {
+      "fields": [
+        "direction",
+        "confidence",
+        "horizon_minutes",
+        "rationale",
+        "key_levels",
+        "cited_sources"
+      ],
+      "required": [
+        "direction",
+        "confidence",
+        "horizon_minutes",
+        "rationale"
+      ]
+    },
+    "MarketConditions": {
+      "fields": [
+        "regime",
+        "volatility",
+        "session",
+        "notes"
+      ],
+      "required": []
+    },
+    "ModelEntry": {
+      "fields": [
+        "name",
+        "kind",
+        "model",
+        "base_url",
+        "available",
+        "builtin",
+        "detail"
+      ],
+      "required": [
+        "name",
+        "kind",
+        "model",
+        "available",
+        "builtin"
+      ]
+    },
+    "ModelSettings": {
+      "fields": [
+        "models",
+        "active",
+        "offline"
+      ],
+      "required": [
+        "models",
+        "active",
+        "offline"
+      ]
+    },
+    "ModelSettingsUpdate": {
+      "fields": [
+        "add",
+        "active",
+        "offline"
+      ],
+      "required": []
+    },
+    "MonteCarloSummary": {
+      "fields": [
+        "runs",
+        "seed",
+        "generator",
+        "trades",
+        "win_rate",
+        "avg_usd",
+        "p5_run_usd",
+        "p50_run_usd",
+        "p95_run_usd",
+        "shown_run"
+      ],
+      "required": [
+        "runs",
+        "seed",
+        "generator",
+        "trades",
+        "win_rate",
+        "avg_usd",
+        "p5_run_usd",
+        "p50_run_usd",
+        "p95_run_usd",
+        "shown_run"
+      ]
+    },
+    "NewModel": {
+      "fields": [
+        "name",
+        "kind",
+        "base_url",
+        "model"
+      ],
+      "required": [
+        "name",
+        "base_url",
+        "model"
+      ]
+    },
+    "NoteRef": {
+      "fields": [
+        "id",
+        "title"
+      ],
+      "required": [
+        "id",
+        "title"
+      ]
+    },
+    "NotesResponse": {
+      "fields": [
+        "notes"
+      ],
+      "required": [
+        "notes"
+      ]
+    },
+    "OfflineState": {
+      "fields": [
+        "enabled"
+      ],
+      "required": [
+        "enabled"
+      ]
+    },
+    "OkResponse": {
+      "fields": [
+        "ok"
+      ],
+      "required": []
+    },
+    "RejectRequest": {
+      "fields": [
+        "client_id"
+      ],
+      "required": [
+        "client_id"
+      ]
+    },
+    "ResultsList": {
+      "fields": [
+        "results"
+      ],
+      "required": [
+        "results"
+      ]
+    },
+    "ReviewQueue": {
+      "fields": [
+        "items"
+      ],
+      "required": [
+        "items"
+      ]
+    },
+    "ReviewScores": {
+      "fields": [
+        "setup_read",
+        "execution",
+        "rule_adherence",
+        "lesson_quality",
+        "overall"
+      ],
+      "required": [
+        "setup_read",
+        "execution",
+        "rule_adherence",
+        "lesson_quality",
+        "overall"
+      ]
+    },
+    "ReviewToScore": {
+      "fields": [
+        "review_id",
+        "review",
+        "trade",
+        "produced_by"
+      ],
+      "required": [
+        "review_id",
+        "review"
+      ]
+    },
+    "RubricDimension": {
+      "fields": [
+        "key",
+        "title",
+        "fields",
+        "question",
+        "anchors"
+      ],
+      "required": [
+        "key",
+        "title",
+        "fields",
+        "question",
+        "anchors"
+      ]
+    },
+    "RubricResponse": {
+      "fields": [
+        "dimensions"
+      ],
+      "required": [
+        "dimensions"
+      ]
+    },
+    "SaveStrategyRequest": {
+      "fields": [
+        "spec",
+        "yaml"
+      ],
+      "required": []
+    },
+    "SaveStrategyResponse": {
+      "fields": [
+        "ok",
+        "name",
+        "path",
+        "spec",
+        "yaml"
+      ],
+      "required": [
+        "ok",
+        "name",
+        "path",
+        "spec",
+        "yaml"
+      ]
+    },
+    "SignalAction": {
+      "fields": [
+        "type",
+        "call",
+        "calibrated_confidence",
+        "checks"
+      ],
+      "required": [
+        "call"
+      ]
+    },
+    "StateMessage": {
+      "fields": [
+        "type",
+        "state"
+      ],
+      "required": [
+        "state"
+      ]
+    },
+    "StrategyDoc": {
+      "fields": [
+        "spec",
+        "yaml"
+      ],
+      "required": [
+        "spec",
+        "yaml"
+      ]
+    },
+    "StrategyList": {
+      "fields": [
+        "strategies"
+      ],
+      "required": [
+        "strategies"
+      ]
+    },
+    "StrategySpec": {
+      "fields": [
+        "name",
+        "version",
+        "description",
+        "instrument",
+        "bar_minutes",
+        "filters",
+        "entry",
+        "exit",
+        "qty",
+        "max_trades_per_day",
+        "conditions",
+        "source"
+      ],
+      "required": [
+        "name",
+        "description",
+        "entry"
+      ]
+    },
+    "SubmitResponse": {
+      "fields": [
+        "client_id",
+        "broker_order_id",
+        "duplicate",
+        "source"
+      ],
+      "required": [
+        "client_id",
+        "broker_order_id",
+        "duplicate",
+        "source"
+      ]
+    },
+    "SwitchRequest": {
+      "fields": [
+        "enabled"
+      ],
+      "required": [
+        "enabled"
+      ]
+    },
+    "TicketView": {
+      "fields": [
+        "type",
+        "ticket",
+        "verdict",
+        "auto",
+        "risk_usd",
+        "reward_usd",
+        "calibrated_confidence",
+        "submitted"
+      ],
+      "required": [
+        "ticket",
+        "verdict",
+        "auto",
+        "risk_usd",
+        "reward_usd"
+      ]
+    },
+    "ToolCallRecord": {
+      "fields": [
+        "id",
+        "name",
+        "args",
+        "ok",
+        "output",
+        "error_code",
+        "error",
+        "external",
+        "rerouted_from"
+      ],
+      "required": [
+        "id",
+        "name",
+        "ok"
+      ]
+    },
+    "Trade": {
+      "fields": [
+        "client_id",
+        "side",
+        "qty",
+        "entry_ts",
+        "entry_price",
+        "exit_ts",
+        "exit_price",
+        "exit_reason",
+        "pnl_ticks",
+        "pnl_usd",
+        "source"
+      ],
+      "required": [
+        "client_id",
+        "side",
+        "qty",
+        "entry_ts",
+        "entry_price",
+        "exit_ts",
+        "exit_price",
+        "exit_reason",
+        "pnl_ticks",
+        "pnl_usd"
+      ]
+    },
+    "TradeReview": {
+      "fields": [
+        "trade_id",
+        "setup",
+        "execution",
+        "mistakes",
+        "rule_violations",
+        "lesson",
+        "self_scores"
+      ],
+      "required": [
+        "trade_id",
+        "setup",
+        "execution",
+        "mistakes",
+        "lesson"
+      ]
+    }
+  }
+}

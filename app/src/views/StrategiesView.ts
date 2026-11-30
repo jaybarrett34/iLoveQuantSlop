@@ -1,7 +1,7 @@
 /** Strategies tab: saved specs, YAML editor with a live schematic, save, run a backtest. */
 
 import type { Ctx } from "../app/context";
-import type { StrategySpec, StrategySummary } from "../api/types";
+import type { StrategySpec } from "../api/types";
 import { button, h, replace } from "../lib/dom";
 import { schematic } from "../strategy/schematic";
 import { parseSpec, toYaml } from "../strategy/specio";
@@ -28,7 +28,7 @@ export class StrategiesView {
   private readonly sch: HTMLElement;
   private readonly msg: HTMLElement;
   private readonly title: HTMLElement;
-  private items: StrategySummary[] = [];
+  private items: StrategySpec[] = [];
   private selected: string | null = null;
 
   constructor(private readonly ctx: Ctx) {
@@ -158,7 +158,7 @@ export class StrategiesView {
   private async save(): Promise<void> {
     try {
       parseSpec(this.editor.value);
-      const res = await this.ctx.api.saveStrategy(this.editor.value, true);
+      const res = await this.ctx.api.saveStrategy(this.editor.value);
       this.msg.textContent = `Saved ${res.path ?? `strategies/${res.spec.name}.yml`}`;
       this.ctx.journal("strategy", `Saved strategy ${res.spec.name}`);
       this.ctx.bus.emit("strategies-changed", res.spec.name);

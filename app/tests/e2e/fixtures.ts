@@ -134,14 +134,6 @@ export const test = base.extend<Fixtures>({
   },
 });
 
-/** Skip a test whose flow needs the assistant to return ui_actions (mock only today). */
-export function needsScriptedChat(backend: Backend): void {
-  test.skip(
-    backend.kind === "real",
-    "the real backend in fake mode returns text only from /chat (no tool calls, no ui_actions)",
-  );
-}
-
 export { expect };
 
 /** Resize the window's content area (the renderer viewport). */

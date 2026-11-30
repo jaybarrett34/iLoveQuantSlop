@@ -11,10 +11,10 @@ import type {
   BacktestStartPayload,
   BacktestStats,
   ChatMessage,
-  ChatTurn,
+  ChatReply,
+  ConfirmStrategyAction,
   Fill,
   MonteCarloSummary,
-  StrategySpec,
   Trade,
   UiAction,
 } from "../api/types";
@@ -183,17 +183,17 @@ export class ChatPanel implements BacktestSink {
     }
   }
 
-  private renderTurn(turn: ChatTurn): void {
-    for (const m of turn.messages ?? []) {
+  private renderTurn(turn: ChatReply): void {
+    for (const m of turn.messages) {
       if (m.role !== "assistant" || !m.content) continue;
       this.say("assistant", m.content);
       this.history.push(m);
     }
-    if (turn.tool_calls?.length) {
-      const names = turn.tool_calls.map((t) => `${t.name}${t.ok === false ? " (failed)" : ""}`);
+    if (turn.tool_calls.length) {
+      const names = turn.tool_calls.map((t) => `${t.name}${t.ok ? "" : " (failed)"}`);
       this.append(h("div", { class: "tool-line quiet", text: `Tools: ${names.join(", ")}` }));
     }
-    for (const a of turn.ui_actions ?? []) this.renderAction(a);
+    for (const a of turn.ui_actions) this.renderAction(a);
   }
 
   private renderAction(a: UiAction): void {
@@ -209,13 +209,17 @@ export class ChatPanel implements BacktestSink {
         this.ctx.bus.emit("backtest", a);
         break;
       case "confirm_strategy":
-        this.append(this.proposalCard(a.spec));
+        this.append(this.proposalCard(a));
         this.ctx.bus.emit("confirm-strategy", a);
+        break;
+      case "error":
+        this.say("assistant", `${a.error_code}: ${a.message}`, "error");
         break;
     }
   }
 
-  private proposalCard(spec: StrategySpec): HTMLElement {
+  private proposalCard(a: ConfirmStrategyAction): HTMLElement {
+    const spec = a.spec;
     return card(
       "Proposed strategy",
       "Proposed strategy",
@@ -224,11 +228,7 @@ export class ChatPanel implements BacktestSink {
       h(
         "div",
         { class: "card-actions" },
-        button(
-          "Review",
-          () => this.ctx.bus.emit("confirm-strategy", { type: "confirm_strategy", spec }),
-          "secondary",
-        ),
+        button("Review", () => this.ctx.bus.emit("confirm-strategy", a), "secondary"),
       ),
     );
   }
@@ -248,7 +248,7 @@ export class ChatPanel implements BacktestSink {
 
   private async setAuto(on: boolean): Promise<void> {
     try {
-      const enabled = await this.ctx.api.setAutoApprove(on);
+      const enabled = (await this.ctx.api.setAutoApprove(on)).auto_approve;
       this.auto.set(enabled);
       this.ctx.journal("system", `Auto-approve ${enabled ? "on" : "off"}`);
       await this.ctx.refreshDesk();

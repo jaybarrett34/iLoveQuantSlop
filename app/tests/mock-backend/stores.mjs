@@ -169,38 +169,39 @@ export class ResultsStore {
 export class ModelRegistry {
   constructor(file) {
     this.file = file;
+    const entry = (name, kind, model, available) => ({
+      name,
+      kind,
+      model,
+      base_url: null,
+      available,
+      builtin: true,
+      detail: "",
+    });
     this.builtins = [
-      {
-        name: "claude",
-        provider: "claude_cli",
-        model: "claude-opus-5-5",
-        base_url: null,
-        available: true,
-        builtin: true,
-      },
-      {
-        name: "gemini",
-        provider: "gemini",
-        model: "gemini-flash",
-        base_url: null,
-        available: false,
-        builtin: true,
-      },
-      {
-        name: "fake",
-        provider: "fake",
-        model: "fake-1",
-        base_url: null,
-        available: true,
-        builtin: true,
-      },
+      entry("claude", "claude", "claude-opus-5-5", true),
+      entry("gemini", "gemini", "gemini-flash", false),
     ];
+    this.active = "claude";
   }
   added() {
     return fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, "utf8")) : [];
   }
   list() {
     return [...this.builtins, ...this.added()];
+  }
+  /** ModelSettings for GET/POST /settings/models. */
+  settings(offline) {
+    return { models: this.list(), active: this.active, offline };
+  }
+  /** Apply a ModelSettingsUpdate's add and active fields. */
+  update(u) {
+    if (u.add) this.add(u.add);
+    if (u.active != null) {
+      if (!this.list().some((m) => m.name === u.active))
+        throw new HttpError(400, "E_CONFIG", "unknown model");
+      this.active = u.active;
+    }
   }
   add({ name, base_url, model }) {
     safeName(name, "model");
@@ -211,11 +212,12 @@ export class ModelRegistry {
       throw new HttpError(422, "E_CONFIG", "name is taken by a built-in model");
     const entry = {
       name,
-      provider: "openai_compat",
+      kind: "openai_compat",
       model,
       base_url: base_url.replace(/\/$/, ""),
       available: true,
       builtin: false,
+      detail: "",
     };
     const list = [...this.added().filter((m) => m.name !== name), entry];
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
