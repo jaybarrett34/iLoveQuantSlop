@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     provider: str = "claude"  # ILQS_PROVIDER; "fake" runs the app with no keys or network
     default_model: str = "claude"  # registry key: claude | gemini | <added>
     claude_model: str = "sonnet"
+    claude_bin: str = "claude"  # ILQS_CLAUDE_BIN; bare name (searched) or full path
     gemini_model: str = "gemini-3-flash-preview"
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
 

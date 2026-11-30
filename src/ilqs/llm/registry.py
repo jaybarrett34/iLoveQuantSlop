@@ -25,6 +25,8 @@ from ilqs.core.settings import Settings
 from ilqs.llm.base import FakeProvider, LLMProvider
 from ilqs.llm.cache import CachedProvider, ResponseCache
 from ilqs.llm.providers.claude_cli import (
+    NOT_FOUND,
+    ClaudeBinary,
     ClaudeCLIProvider,
     MCPToolConfig,
     Runner,
@@ -76,6 +78,8 @@ class ProviderRegistry:
         claude_runner: Subprocess runner for the Claude CLI (tests inject a fake).
         mcp: MCP server config that gives Claude our tools.
         which: Executable lookup, for deciding whether ``claude`` is installed.
+        claude_binary: How to find ``claude``; defaults to ``Settings.claude_bin``
+            resolved with ``which`` and the usual install folders.
         sleep: Sleep used by the rate limiters.
 
     Report:
@@ -91,6 +95,7 @@ class ProviderRegistry:
         mcp: MCPToolConfig | None = None,
         which: Callable[[str], str | None] = shutil.which,
         sleep: Callable[[float], None] = time.sleep,
+        claude_binary: ClaudeBinary | None = None,
     ) -> None:
         self.settings = settings
         self.env = os.environ if env is None else env
@@ -98,6 +103,7 @@ class ProviderRegistry:
         self.mcp = mcp
         self.which = which
         self.sleep = sleep
+        self.claude_binary = claude_binary or ClaudeBinary(settings.claude_bin, which=which)
         self.path: Path = settings.cache_dir / "models.json"
         self._buckets: dict[str, TokenBucket] = {}
         self._cache: ResponseCache | None = None
@@ -172,7 +178,7 @@ class ProviderRegistry:
         rows: list[dict[str, Any]] = []
         if self.fake_mode:
             rows.append(_row(FAKE, "fake", self._fake.model, True, True, ""))
-        claude_ok = self.fake_mode or self.which("claude") is not None
+        claude_ok = self.fake_mode or self.claude_binary.find() is not None
         rows.append(
             _row(
                 "claude",
@@ -180,7 +186,7 @@ class ProviderRegistry:
                 self.settings.claude_model,
                 claude_ok,
                 False,
-                "" if claude_ok else "claude CLI not found on PATH",
+                "" if claude_ok else NOT_FOUND,
             )
         )
         gemini_ok, why = self._gemini_status()
@@ -230,7 +236,10 @@ class ProviderRegistry:
     def _build(self, key: str) -> LLMProvider:
         if key == "claude":
             return ClaudeCLIProvider(
-                self.settings.claude_model, runner=self.claude_runner, mcp=self.mcp
+                self.settings.claude_model,
+                binary=self.claude_binary,
+                runner=self.claude_runner,
+                mcp=self.mcp,
             )
         if key == "gemini":
             return GeminiProvider(self.settings.gemini_model, api_key=self.settings.gemini_api_key)

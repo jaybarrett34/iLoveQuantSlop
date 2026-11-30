@@ -6,8 +6,46 @@
  * is ("external") and never spawned or killed.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+
+/**
+ * The login shell's PATH, read once. An app launched from Finder gets launchd's short
+ * PATH, so tools installed under nvm or Homebrew (like `claude`) are not found.
+ * macOS only; elsewhere, on a timeout or on any error it is process.env.PATH.
+ */
+export class LoginShellPath {
+  private cached: string | undefined | null = null;
+
+  constructor(
+    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly timeoutMs = 3000,
+  ) {}
+
+  get(): string | undefined {
+    if (this.cached === null) this.cached = this.read();
+    return this.cached;
+  }
+
+  private read(): string | undefined {
+    const fallback = process.env.PATH;
+    if (this.platform !== "darwin") return fallback;
+    try {
+      const out = execFileSync(process.env.SHELL || "/bin/zsh", ["-ilc", 'printf %s "$PATH"'], {
+        encoding: "utf8",
+        timeout: this.timeoutMs,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      // rc files may print banners first; PATH is the last line.
+      const path = out.trim().split("\n").pop()?.trim();
+      return path && path.includes("/") ? path : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+}
+
+const loginPath = new LoginShellPath();
 
 export type BackendPhase = "starting" | "ready" | "restarting" | "failed" | "external" | "stopped";
 
@@ -106,7 +144,7 @@ export class BackendProcess {
     const child = spawn(this.opts.command, {
       shell: true,
       cwd: this.opts.cwd,
-      env: { ...process.env, ...this.opts.env },
+      env: { ...process.env, PATH: loginPath.get(), ...this.opts.env },
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });

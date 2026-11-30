@@ -11,9 +11,11 @@ Report:
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -62,6 +64,85 @@ def subprocess_runner(args: Sequence[str], stdin: str, timeout_s: float) -> RunO
     return RunOutput(done.returncode, done.stdout, done.stderr)
 
 
+SYSTEM_BIN_DIRS = (Path("/opt/homebrew/bin"), Path("/usr/local/bin"))
+NOT_FOUND = "claude CLI not found on PATH or in the usual install folders; set ILQS_CLAUDE_BIN"
+
+
+def _version_key(path: Path) -> tuple[int, ...]:
+    """``.../node/v22.14.0/bin/claude`` -> (22, 14, 0); unparsable versions sort first."""
+    digits = re.findall(r"\d+", path.parents[1].name)
+    return tuple(int(d) for d in digits) if digits else (-1,)
+
+
+class ClaudeBinary:
+    """Finds the ``claude`` executable, even from an app launched outside a shell.
+
+    A Finder-launched app does not see the login shell's PATH, so ``claude``
+    installed under nvm is invisible to ``shutil.which``. Resolution order for a
+    bare name: ``which``, then the newest ``~/.nvm/versions/node/*/bin/<name>``,
+    then ``/opt/homebrew/bin``, ``/usr/local/bin``, ``~/.local/bin`` and
+    ``~/.claude/local``. A value with a path separator is used as given.
+
+    Args:
+        configured: ``Settings.claude_bin`` (``ILQS_CLAUDE_BIN``).
+        which: PATH lookup; tests inject one.
+        home: Home folder; tests pass ``tmp_path``.
+        system_dirs: Fixed install folders; tests pass folders under ``tmp_path``.
+    """
+
+    def __init__(
+        self,
+        configured: str = "claude",
+        which: Callable[[str], str | None] = shutil.which,
+        home: Path | None = None,
+        system_dirs: Sequence[Path] = SYSTEM_BIN_DIRS,
+    ) -> None:
+        self.configured = configured
+        self.which = which
+        self.home = Path.home() if home is None else home
+        self.system_dirs = tuple(system_dirs)
+
+    @property
+    def is_path(self) -> bool:
+        """True when the configured value names a file rather than a command."""
+        return os.sep in self.configured or "/" in self.configured
+
+    def candidates(self) -> list[Path]:
+        """Fallback locations for a bare name, in search order."""
+        name = self.configured
+        nvm = sorted(
+            (self.home / ".nvm" / "versions" / "node").glob(f"*/bin/{name}"),
+            key=_version_key,
+            reverse=True,
+        )
+        fixed = [d / name for d in self.system_dirs]
+        local = [self.home / ".local" / "bin" / name, self.home / ".claude" / "local" / name]
+        return [*nvm, *fixed, *local]
+
+    def find(self) -> str | None:
+        """The executable to run, or None when nothing is found."""
+        if self.is_path:
+            return self.configured
+        found = self.which(self.configured)
+        if found:
+            return found
+        for path in self.candidates():
+            if path.is_file() and os.access(path, os.X_OK):
+                return str(path)
+        return None
+
+    def resolve(self) -> str:
+        """Like ``find``, but raises when nothing is found.
+
+        Raises:
+            ProviderFailure: ``E_PROVIDER_ERROR`` naming ``ILQS_CLAUDE_BIN``.
+        """
+        found = self.find()
+        if found is None:
+            raise ProviderFailure(LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, NOT_FOUND)
+        return found
+
+
 @dataclass(frozen=True)
 class MCPToolConfig:
     """How Claude reaches our tools.
@@ -88,7 +169,8 @@ class ClaudeCLIProvider(LLMProvider):
 
     Args:
         model: CLI model alias or full name, e.g. ``sonnet``.
-        binary: Path or name of the ``claude`` executable.
+        binary: Path or name of the ``claude`` executable, or a ``ClaudeBinary``
+            that resolves it at call time.
         runner: Subprocess runner; inject a fake in tests.
         timeout_s: Seconds before a call is a TIMEOUT.
         mcp: Optional MCP server config that enables tool use.
@@ -105,7 +187,7 @@ class ClaudeCLIProvider(LLMProvider):
     def __init__(
         self,
         model: str,
-        binary: str = "claude",
+        binary: str | ClaudeBinary = "claude",
         runner: Runner = subprocess_runner,
         timeout_s: float = 180.0,
         mcp: MCPToolConfig | None = None,
@@ -119,7 +201,8 @@ class ClaudeCLIProvider(LLMProvider):
 
     def build_args(self, req: LLMRequest) -> list[str]:
         """The full argv for one request (prompt excluded; it goes on stdin)."""
-        args = [self.binary, "-p", "--output-format", "json", "--model", self.model]
+        exe = self.binary.resolve() if isinstance(self.binary, ClaudeBinary) else self.binary
+        args = [exe, "-p", "--output-format", "json", "--model", self.model]
         args += ["--no-session-persistence", "--tools", "", "--strict-mcp-config"]
         if req.system:
             args += ["--append-system-prompt", req.system]

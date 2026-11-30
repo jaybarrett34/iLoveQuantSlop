@@ -11,6 +11,7 @@ from ilqs.core.errors import ErrorCode, IlqsError
 from ilqs.core.models import LLMRequest, LLMStatus
 from ilqs.core.settings import Settings
 from ilqs.llm.cache import OFFLINE_DETAIL
+from ilqs.llm.providers.claude_cli import ClaudeBinary
 from ilqs.llm.providers.openai_compat import OpenAICompatProvider
 from ilqs.llm.registry import ProviderRegistry
 
@@ -29,6 +30,12 @@ def _registry(
         claude_runner=runner or FakeRunner(),
         which=lambda _: "/usr/bin/claude" if claude_installed else None,
         sleep=lambda _: None,
+        claude_binary=ClaudeBinary(
+            settings.claude_bin,
+            which=lambda _: "/usr/bin/claude" if claude_installed else None,
+            home=settings.cache_dir / "no-home",
+            system_dirs=(),
+        ),
     )
 
 
@@ -50,6 +57,7 @@ def test_gemini_available_with_key(settings: Settings) -> None:
 def test_claude_unavailable_when_cli_missing(settings: Settings) -> None:
     claude = _by_name(_registry(settings, claude_installed=False))["claude"]
     assert claude["available"] is False
+    assert "ILQS_CLAUDE_BIN" in str(claude["reason"])
     assert claude["supports_temperature"] is False
 
 
