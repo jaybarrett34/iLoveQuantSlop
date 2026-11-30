@@ -21,7 +21,15 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from ilqs.core.errors import ErrorCode
-from ilqs.core.models import LLMRequest, LLMResult, LLMStatus, MarketCall, ReviewScores, StrategySpec, TradeReview
+from ilqs.core.models import (
+    LLMRequest,
+    LLMResult,
+    LLMStatus,
+    MarketCall,
+    ReviewScores,
+    StrategySpec,
+    TradeReview,
+)
 
 SCHEMAS: dict[str, type[BaseModel]] = {
     "MarketCall": MarketCall,
@@ -122,7 +130,7 @@ class LLMProvider(ABC):
         )
 
 
-class ProviderFailure(Exception):
+class ProviderFailure(Exception):  # noqa: N818  (shared contract name)
     def __init__(self, status: LLMStatus, code: ErrorCode, detail: str = "") -> None:
         super().__init__(f"{code}: {detail}")
         self.status = status
@@ -153,7 +161,12 @@ class FakeProvider(LLMProvider):
         if req.schema_name == "MarketCall":
             direction = ["up", "down", "flat"][h % 3]
             conf = 0.5 + (h % 40) / 100
-            body = {"direction": direction, "confidence": conf, "horizon_minutes": 15,
-                    "rationale": "Deterministic fake call.", "key_levels": []}
+            body = {
+                "direction": direction,
+                "confidence": conf,
+                "horizon_minutes": 15,
+                "rationale": "Deterministic fake call.",
+                "key_levels": [],
+            }
             return json.dumps(body), {"tokens_in": len(req.prompt) // 4, "tokens_out": 40}
         return f"fake reply {h % 1000}", {"tokens_in": len(req.prompt) // 4, "tokens_out": 5}
