@@ -40,6 +40,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.tests.json",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "check:contract": "node scripts/check-contract.mjs"
+    "check:contract": "node scripts/check-contract.mjs",
+    "postinstall": "node scripts/ensure-electron.mjs"
   }
 }
