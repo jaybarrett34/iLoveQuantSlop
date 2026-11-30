@@ -1,0 +1,34 @@
+name: vwap_trend
+version: 1
+description: 'Trade in the direction of price versus session VWAP after a pullback to VWAP. This seed
+  is the long side: after 09:00 CT, with price above VWAP, buy when the previous bar''s low touched VWAP
+  and the current bar closes above the previous high. Stop 1.0 ATR, clamped to 8 to 30 points; target
+  2R; flat by 14:45 CT.'
+instrument: MNQ
+bar_minutes: 5
+filters:
+- close > vwap
+- minute_of_day >= 540
+- ema20 > vwap
+entry:
+  when: prev(low) <= prev(vwap) and close > prev(high)
+  side: buy
+  order: limit
+  price: close
+exit:
+  stop_atr_mult: 1.0
+  stop_ticks: null
+  stop_clamp_ticks:
+  - 32.0
+  - 120.0
+  target_r: 2.0
+  flat_by_ct: '14:45'
+qty: 1
+max_trades_per_day: 2
+conditions:
+  regime: trend
+  volatility: any
+  session: rth
+  notes: Works on trend days where VWAP acts as support. Fails on range days that cross VWAP many times.
+    A short mirror needs a second spec (side sell, price below VWAP).
+source: seed

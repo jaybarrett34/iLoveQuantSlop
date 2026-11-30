@@ -1,0 +1,34 @@
+name: orb
+version: 1
+description: 'Opening range breakout. The range is the first 15 minutes of RTH (08:30 to 08:45 CT). This
+  seed is the long side: buy the first close above the range high before 11:00 CT. Stop 2 ATR, clamped
+  to 10 to 50 points, as a stand-in for the other side of the range; target 2R; flat by 14:45 CT. The
+  current ExitRule only supports an R-multiple target and a stop distance, so the stop at the other side
+  of the range is approximated by 2 ATR.'
+instrument: MNQ
+bar_minutes: 5
+filters:
+- minute_of_day < 660
+- or_high - or_low > 0
+entry:
+  when: close > or_high and prev(close) <= or_high
+  side: buy
+  order: limit
+  price: close
+exit:
+  stop_atr_mult: 2.0
+  stop_ticks: null
+  stop_clamp_ticks:
+  - 40.0
+  - 200.0
+  target_r: 2.0
+  flat_by_ct: '14:45'
+qty: 1
+max_trades_per_day: 1
+conditions:
+  regime: trend
+  volatility: high
+  session: rth
+  notes: Works when the open sets the day's direction. Fails on inside days where the breakout reverses
+    back into the range.
+source: seed

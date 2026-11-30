@@ -1,0 +1,34 @@
+name: noise_band
+version: 1
+description: 'Fade a stretched move away from the RTH open. This seed is the upper side: after 09:00 CT,
+  sell when price closes more than 3 ATR above the session open and the bar closes below the previous
+  close. Stop 1.5 ATR, target 2R, which puts the target near the open (3 ATR away). Flat by 14:45 CT.
+  The current ExitRule only supports an R-multiple target and a stop distance, so the target the open
+  rule is approximated by 2R.'
+instrument: MNQ
+bar_minutes: 5
+filters:
+- minute_of_day >= 540
+- close > rth_open + 3 * atr14
+entry:
+  when: close < prev(close)
+  side: sell
+  order: limit
+  price: close
+exit:
+  stop_atr_mult: 1.5
+  stop_ticks: null
+  stop_clamp_ticks:
+  - 40.0
+  - 160.0
+  target_r: 2.0
+  flat_by_ct: '14:45'
+qty: 1
+max_trades_per_day: 1
+conditions:
+  regime: range
+  volatility: mid
+  session: rth
+  notes: Works on balanced days where extensions from the open revert. Fails on trend days, where the
+    band breaks and keeps going.
+source: seed

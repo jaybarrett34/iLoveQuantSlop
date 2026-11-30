@@ -1,0 +1,34 @@
+name: trend_pullback
+version: 1
+description: Long-only trend pullback on 5-minute bars. Trade only when the prior day closed above its
+  20-day SMA and the EMAs are stacked (EMA20 above EMA50 above EMA100). Enter when, after a bar whose
+  low came within 0.25 ATR of the EMA20, a bar closes back above the EMA20 and above the previous close.
+  Stop 1.5 ATR, clamped to 10 to 40 points; target 2.5R; flat by 14:45 CT.
+instrument: MNQ
+bar_minutes: 5
+filters:
+- prior_close > daily_sma20
+- ema20 > ema50 and ema50 > ema100
+entry:
+  when: prev(low) <= prev(ema20) + 0.25 * prev(atr14) and close > ema20 and close > prev(close)
+  side: buy
+  order: limit
+  price: close
+exit:
+  stop_atr_mult: 1.5
+  stop_ticks: null
+  stop_clamp_ticks:
+  - 40.0
+  - 160.0
+  target_r: 2.5
+  flat_by_ct: '14:45'
+qty: 1
+max_trades_per_day: 2
+conditions:
+  regime: trend
+  volatility: any
+  session: rth
+  notes: Works in persistent up trends where pullbacks to the EMA20 hold. Fails in chop, where price crosses
+    the EMA20 repeatedly. Needs about 100 bars of 5-minute history and 20 prior sessions for the daily
+    filter.
+source: seed

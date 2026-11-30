@@ -1,0 +1,34 @@
+name: prior_day
+version: 1
+description: Fade the first touch of the prior day's RTH high. Sell the first bar of the day whose high
+  reaches the prior-day high but closes back below it, before 13:00 CT. Stop 1.5 ATR, clamped to 10 to
+  40 points; target 3R as a stand-in for the prior-day midpoint; flat by 14:45 CT. The current ExitRule
+  only supports an R-multiple target and a stop distance, so the target the prior-day midpoint rule is
+  approximated by 3R.
+instrument: MNQ
+bar_minutes: 5
+filters:
+- minute_of_day < 780
+- close < prior_high
+entry:
+  when: high >= prior_high and prev(high) < prior_high
+  side: sell
+  order: limit
+  price: close
+exit:
+  stop_atr_mult: 1.5
+  stop_ticks: null
+  stop_clamp_ticks:
+  - 40.0
+  - 160.0
+  target_r: 3.0
+  flat_by_ct: '14:45'
+qty: 1
+max_trades_per_day: 1
+conditions:
+  regime: range
+  volatility: any
+  session: rth
+  notes: Works when yesterday's extremes act as resistance. Fails on breakout days. The low-side mirror
+    (buy the first touch of the prior-day low) needs a second spec.
+source: seed
