@@ -29,6 +29,11 @@ const BUILTINS: ModelEntry[] = [
 /** Internal test model; never offered in the picker. */
 const HIDDEN = new Set(["fake"]);
 
+/** Pill text: the backend's provider wins, so fake mode never claims to be Claude. */
+export function pillName(provider: string | null, active: string): string {
+  return provider === "fake" ? "Offline demo" : displayName(active);
+}
+
 export function displayName(name: string): string {
   if (name === "claude") return "Claude";
   if (name === "gemini") return "Gemini";
@@ -69,6 +74,7 @@ export class ModelPicker {
     this.addDialog = new AddModelDialog((m) => this.add(m));
     this.el = h("div", { class: "model-picker" }, this.pill, this.menu);
     ctx.model.subscribe(() => this.render());
+    ctx.provider.subscribe(() => this.render());
     ctx.whenUp(() => void this.load());
   }
 
@@ -101,7 +107,11 @@ export class ModelPicker {
 
   private render(): void {
     const active = this.ctx.model.get();
-    this.pill.textContent = displayName(active);
+    const demo = this.ctx.provider.get() === "fake";
+    this.pill.textContent = pillName(this.ctx.provider.get(), active);
+    this.pill.title = demo
+      ? "Offline demo: scripted replies from the fake provider, no model is called"
+      : `Model: ${displayName(active)}`;
     const items = this.models.map((m) => {
       const b = h(
         "button",
@@ -130,7 +140,19 @@ export class ModelPicker {
       this.toggle(false);
       this.addDialog.open();
     });
-    replace(this.menu, ...items, h("div", { class: "menu-sep", role: "separator" }), addBtn);
+    const note = demo
+      ? h("div", {
+          class: "menu-note muted",
+          text: "Offline demo: every model answers from the fake provider.",
+        })
+      : null;
+    replace(
+      this.menu,
+      ...(note ? [note] : []),
+      ...items,
+      h("div", { class: "menu-sep", role: "separator" }),
+      addBtn,
+    );
   }
 }
 

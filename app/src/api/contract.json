@@ -357,7 +357,7 @@
         "stop_loss",
         "take_profit",
         "note",
-        "calibrated_confidence",
+        "confidence",
         "source",
         "client_id"
       ],
@@ -864,6 +864,7 @@
         "risk_usd",
         "reward_usd",
         "calibrated_confidence",
+        "calibration",
         "submitted"
       ],
       "required": [

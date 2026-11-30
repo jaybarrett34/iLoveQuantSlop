@@ -81,6 +81,8 @@ export class PriceChart {
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 6,
+        // A narrower window keeps the same time span (trade boxes stay in view).
+        lockVisibleTimeRangeOnResize: true,
         tickMarkFormatter: (t: Time) => (typeof t === "number" ? ctClock(t) : String(t)),
       },
       crosshair: { mode: CrosshairMode.Normal },
@@ -98,12 +100,19 @@ export class PriceChart {
       wickUpColor: up,
       wickDownColor: down,
       priceFormat: { type: "price", precision: 2, minMove: 0.25 },
+      // The header shows the last price; an axis label would cover a tick label.
+      lastValueVisible: false,
     });
     this.markersApi = createSeriesMarkers(this.series, []);
     this.zonesPrim = new ZonesPrimitive({
       tp: cssVar("--color-tp-zone"),
       sl: cssVar("--color-sl-zone"),
       entry: cssVar("--color-text-muted"),
+      tpText: cssVar("--color-tp"),
+      slText: cssVar("--color-sl"),
+      entryText: cssVar("--color-accent"),
+      chip: cssVar("--color-panel"),
+      font: cssVar("--font-mono"),
     });
     this.series.attachPrimitive(this.zonesPrim);
   }

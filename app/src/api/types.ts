@@ -177,7 +177,8 @@ export interface DraftRequest {
   stop_loss: number;
   take_profit: number;
   note?: string;
-  calibrated_confidence?: number | null;
+  /** Stated confidence; the server calibrates it. */
+  confidence?: number | null;
   source?: OrderSource;
   client_id?: string | null;
 }
@@ -191,6 +192,8 @@ export interface TicketView {
   risk_usd: number;
   reward_usd: number;
   calibrated_confidence: number | null;
+  /** "isotonic" when a fitted calibrator produced the value, "identity" when it is the stated number. */
+  calibration: "isotonic" | "identity";
   submitted: SubmitResponse | null;
 }
 

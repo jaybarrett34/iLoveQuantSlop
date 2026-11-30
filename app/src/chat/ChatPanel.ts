@@ -21,7 +21,7 @@ import type {
 import { SettingsDialog } from "../components/dialogs";
 import type { BacktestSink } from "../desk/BacktestPlayer";
 import { Switch, button, h, iconButton, replace } from "../lib/dom";
-import { FillsCard, TicketCard, card, signalCard, summaryCard } from "./cards";
+import { FillsCard, TicketCard, card, errorText, signalCard, summaryCard } from "./cards";
 import { ModelPicker } from "./ModelPicker";
 
 const GEAR =
@@ -213,7 +213,7 @@ export class ChatPanel implements BacktestSink {
         this.ctx.bus.emit("confirm-strategy", a);
         break;
       case "error":
-        this.say("assistant", `${a.error_code}: ${a.message}`, "error");
+        this.say("assistant", errorText(a.error_code, a.message), "error");
         break;
     }
   }

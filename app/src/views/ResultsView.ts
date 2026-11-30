@@ -177,12 +177,20 @@ function isPanels(v: unknown): v is TestPanel[] {
   );
 }
 
-function metricText(m: NonNullable<TestPanel["metrics"]>[number]): string {
-  const v = m.value === null ? "--" : typeof m.value === "number" ? fmtNum(m.value) : m.value;
-  const unit = m.unit ? (m.unit === "%" ? "%" : ` ${m.unit}`) : "";
-  const ci = m.ci ? `, 95% CI ${fmtNum(m.ci[0])} to ${fmtNum(m.ci[1])}` : "";
+/** A percentage: whole numbers as is, others to one decimal ("51%", "44.1%"). */
+function fmtPct(v: number): string {
+  return `${Number.isInteger(v) ? v : v.toFixed(1)}%`;
+}
+
+/** "51%, 95% CI 44.1% to 57.9%, n=200": the unit goes on the value and on both CI ends. */
+export function metricText(m: NonNullable<TestPanel["metrics"]>[number]): string {
+  const isPct = m.unit === "%";
+  const unit = m.unit && !isPct ? ` ${m.unit}` : "";
+  const fmt = (x: number) => (isPct ? fmtPct(x) : `${fmtNum(x)}${unit}`);
+  const v = m.value === null ? "--" : typeof m.value === "number" ? fmt(m.value) : m.value;
+  const ci = m.ci ? `, 95% CI ${fmt(m.ci[0])} to ${fmt(m.ci[1])}` : "";
   const n = m.n != null ? `, n=${m.n}` : "";
-  return `${v}${unit}${ci}${n}`;
+  return `${v}${ci}${n}`;
 }
 
 /** A test panel: title, question, headline, metrics and the "What this means" caption. */
@@ -232,6 +240,20 @@ export function panelsFor(name: string, doc: ResultJson): HTMLElement[] {
   return [resultPanel(name, doc)];
 }
 
+/** What to run when there is nothing to show. */
+function emptyState(): HTMLElement[] {
+  return [
+    h("h3", { class: "panel-title", text: "No results yet" }),
+    h("p", {
+      text: "Run an evaluation; each run writes results/<name>.json and its panels appear here.",
+    }),
+    h("code", { class: "mono", text: "ilqs eval run configs/smoke.yaml --provider fake" }),
+    h("p", {
+      text: "The smoke run is offline and takes seconds. Use configs/pilot.yaml or configs/full.yaml for real numbers.",
+    }),
+  ];
+}
+
 export class ResultsView {
   readonly el: HTMLElement;
   private readonly grid: HTMLElement;
@@ -239,7 +261,7 @@ export class ResultsView {
 
   constructor(private readonly ctx: Ctx) {
     this.grid = h("div", { class: "results-grid" });
-    this.msg = h("div", { class: "muted", role: "status" });
+    this.msg = h("div", { class: "results-msg muted", role: "status" });
     this.el = h(
       "div",
       { class: "view-results scroll-view" },
@@ -264,10 +286,11 @@ export class ResultsView {
     try {
       const names = await this.ctx.api.resultNames();
       const docs = await Promise.all(names.map((n) => this.ctx.api.result(n)));
-      replace(this.grid, ...names.flatMap((n, i) => panelsFor(n, docs[i] ?? {})));
-      this.msg.textContent = names.length
-        ? ""
-        : "No results yet. Run an evaluation to fill this tab.";
+      const panels = names.flatMap((n, i) => panelsFor(n, docs[i] ?? {}));
+      replace(this.grid, ...panels);
+      this.grid.dataset.count = String(panels.length);
+      replace(this.msg, ...(panels.length ? [] : emptyState()));
+      this.msg.dataset.empty = String(!panels.length);
     } catch (err) {
       this.msg.textContent = `Could not load results: ${(err as Error).message}`;
     }

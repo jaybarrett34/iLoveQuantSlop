@@ -11,6 +11,7 @@
 import type { Ctx } from "../app/context";
 import type { NoteRef, ReviewToScore, RubricDimension, ScoreKey } from "../api/types";
 import { button, h, replace } from "../lib/dom";
+import { words } from "../lib/format";
 
 export const SCORE_KEYS: readonly ScoreKey[] = [
   "setup_read",
@@ -209,7 +210,7 @@ class ReviewScoresTab {
     }
     const t = q.trade;
     const facts = Object.entries(t).map(([k, v]) =>
-      factRow(k.replaceAll("_", " "), v === null ? "--" : String(v)),
+      factRow(words(k), v === null ? "--" : typeof v === "string" ? words(v) : String(v)),
     );
     const r = q.review;
     replace(
@@ -223,7 +224,7 @@ class ReviewScoresTab {
           : null,
         q.produced_by ? h("span", { class: "muted", text: `by ${q.produced_by}` }) : null,
       ),
-      h("div", { class: "kv-grid" }, ...facts),
+      h("div", { class: "kv-grid review-facts" }, ...facts),
       section("Setup", r.setup),
       section("Execution", r.execution),
       section("Mistakes", r.mistakes),

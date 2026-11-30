@@ -3,7 +3,7 @@
 import type { Ctx } from "../app/context";
 import type { BracketOrder, DeskState } from "../api/types";
 import { button, h } from "../lib/dom";
-import { price, sideLabel, usd } from "../lib/format";
+import { plural, price, sideLabel, usd } from "../lib/format";
 
 function cell(label: string): { el: HTMLElement; value: HTMLElement } {
   const value = h("span", { class: "lob-value" });
@@ -74,16 +74,10 @@ export class LiveOrdersBar {
     try {
       if (action === "cancel") {
         const r = await this.ctx.api.cancelAll();
-        this.ctx.journal(
-          "order",
-          `Cancelled ${r.cancelled} working order${r.cancelled === 1 ? "" : "s"}`,
-        );
+        this.ctx.journal("order", `Cancelled ${plural(r.cancelled, "working order")}`);
       } else {
         const r = await this.ctx.api.flatten();
-        this.ctx.journal(
-          "order",
-          `Flattened (${r.fills.length} fill${r.fills.length === 1 ? "" : "s"})`,
-        );
+        this.ctx.journal("order", `Flattened (${plural(r.fills.length, "fill")})`);
       }
       await this.ctx.refreshDesk();
     } catch (err) {

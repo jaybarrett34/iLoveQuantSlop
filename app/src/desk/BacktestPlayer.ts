@@ -21,7 +21,7 @@ import type {
 } from "../api/types";
 import type { UTCTimestamp } from "lightweight-charts";
 import type { TradeZone } from "../chart/zones";
-import { epochSec, price } from "../lib/format";
+import { epochSec, plural } from "../lib/format";
 import { cssVar } from "../lib/theme";
 import { ChartPanel } from "./ChartPanel";
 
@@ -163,7 +163,8 @@ export class BacktestPlayer {
         position: f.side === "buy" ? "belowBar" : "aboveBar",
         shape: f.side === "buy" ? "arrowUp" : "arrowDown",
         color: cssVar("--color-accent"),
-        text: `${f.side === "buy" ? "B" : "S"} ${price(f.price)}`,
+        // No price here: the latest trade's prices are labeled beside its box.
+        text: f.side === "buy" ? "B" : "S",
       });
       if (o) {
         const z: TradeZone = {
@@ -205,13 +206,13 @@ export class BacktestPlayer {
     this.done = true;
     this.panel.backtest.fit();
     const mode = this.info?.mode ?? ("runs" in summary ? "monte_carlo" : "prior_data");
-    this.panel.status.textContent = `Complete: ${this.trades.length} trade${this.trades.length === 1 ? "" : "s"}`;
+    this.panel.status.textContent = `Complete: ${plural(this.trades.length, "trade")}`;
     this.panel.status.dataset.state = "done";
     this.panel.setBacktestInfo(this.subtitle(), this.statsLine());
     this.sink.onSummary(mode, summary, this.trades);
     this.ctx.journal(
       "backtest",
-      `${mode === "monte_carlo" ? "Monte Carlo" : "Replay"} of ${this.info?.strategy ?? "strategy"}: ${this.trades.length} trades shown`,
+      `${mode === "monte_carlo" ? "Monte Carlo" : "Replay"} of ${this.info?.strategy ?? "strategy"}: ${plural(this.trades.length, "trade")} shown`,
     );
     this.stop();
   }

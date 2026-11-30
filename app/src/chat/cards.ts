@@ -12,7 +12,18 @@ import type {
   Trade,
 } from "../api/types";
 import { button, h } from "../lib/dom";
-import { TICK_VALUE, ctTime, num, pct, price, sideLabel, ticks, usd } from "../lib/format";
+import {
+  TICK_VALUE,
+  ctTime,
+  num,
+  pct,
+  plural,
+  price,
+  sideLabel,
+  ticks,
+  usd,
+  words,
+} from "../lib/format";
 
 export function card(kicker: string, label: string, ...body: (Node | null)[]): HTMLElement {
   return h(
@@ -84,6 +95,23 @@ export function signalCard(a: SignalAction): HTMLElement {
 
 // ── order ticket ────────────────────────────────────────────────────────────
 
+/** The ticket's confidence, labeled by how the server produced it. */
+function confidenceLine(a: TicketView): HTMLElement | null {
+  if (a.calibrated_confidence == null) return null;
+  const text =
+    a.calibration === "isotonic"
+      ? `Calibrated confidence ${pct(a.calibrated_confidence)}`
+      : `Stated confidence ${pct(a.calibrated_confidence)} (uncalibrated, auto-approve off)`;
+  return h("div", { class: "quiet", text });
+}
+
+/** One error line for the chat: the message, then its code once. */
+export function errorText(code: string, message: string): string {
+  const prefix = `${code}: `;
+  const body = message.startsWith(prefix) ? message.slice(prefix.length) : message;
+  return `${body || "Something went wrong"} (${code})`;
+}
+
 /** Order ticket with Approve limit / Reject. Approve re-checks and sends via POST /orders/approve. */
 export class TicketCard {
   readonly el: HTMLElement;
@@ -147,8 +175,9 @@ export class TicketCard {
       ),
       h("div", {
         class: "risk-line",
-        text: `Risk ${usd(risk, false)} (${riskTicks} ticks) to make ${usd(reward, false)}, ${num(r, 1)}R`,
+        text: `Risk ${usd(risk, false)} (${plural(riskTicks, "tick")}) to make ${usd(reward, false)}, ${num(r, 1)}R`,
       }),
+      confidenceLine(a),
       details,
       h("div", { class: "card-actions" }, this.approveBtn, this.rejectBtn, this.state),
     );
@@ -218,7 +247,7 @@ export class FillsCard {
 
   add(f: Fill): void {
     this.count += 1;
-    this.countEl.textContent = `${this.count} fill${this.count === 1 ? "" : "s"}`;
+    this.countEl.textContent = plural(this.count, "fill");
     this.rows.appendChild(
       h(
         "div",
@@ -226,7 +255,7 @@ export class FillsCard {
         h("span", { text: ctTime(f.ts) }),
         h("span", { text: `${sideLabel(f.side)} ${f.qty}` }),
         h("span", { text: price(f.price) }),
-        h("span", { class: "fill-reason", text: f.reason.replace("_", " ") }),
+        h("span", { class: "fill-reason", text: words(f.reason) }),
       ),
     );
   }
@@ -258,11 +287,14 @@ export function summaryCard(
     return card(
       "Monte Carlo summary",
       "Monte Carlo summary",
-      h("div", { class: "card-title", text: `${strategy}: ${s.runs} simulated sessions` }),
+      h("div", {
+        class: "card-title",
+        text: `${strategy}: ${plural(s.runs, "simulated session")}`,
+      }),
       h(
         "div",
         { class: "kv-grid" },
-        kv("Generator", s.generator.replace("_", " "), false),
+        kv("Generator", words(s.generator), false),
         kv("Seed", String(s.seed)),
         kv("Trades", String(s.trades)),
         kv("Win rate", pct(s.win_rate)),
@@ -274,7 +306,7 @@ export function summaryCard(
       rangeBar(s.p5_run_usd, s.p50_run_usd, s.p95_run_usd),
       h("div", {
         class: "quiet",
-        text: `Chart shows one run (${trades.length} trades). Numbers are computed by the simulator, not the model.`,
+        text: `Chart shows one run (${plural(trades.length, "trade")}). Numbers are computed by the simulator, not the model.`,
       }),
     );
   }
@@ -282,7 +314,10 @@ export function summaryCard(
   return card(
     "Backtest summary",
     "Backtest summary",
-    h("div", { class: "card-title", text: `${strategy}: ${b.trades} trades on prior data` }),
+    h("div", {
+      class: "card-title",
+      text: `${strategy}: ${plural(b.trades, "trade")} on prior data`,
+    }),
     h(
       "div",
       { class: "kv-grid" },

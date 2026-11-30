@@ -54,3 +54,13 @@ export function sideLabel(side: "buy" | "sell"): string {
 export function ticks(points: number): number {
   return Math.round(points / TICK);
 }
+
+/** "1 trade", "2 trades". Pass `many` for irregular plurals. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
+/** A snake_case code as words: "stop_loss" reads "stop loss". */
+export function words(code: string): string {
+  return code.replaceAll("_", " ");
+}

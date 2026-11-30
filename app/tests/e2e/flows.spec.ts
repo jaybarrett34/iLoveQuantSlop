@@ -240,7 +240,15 @@ test("+ Add model registers an OpenAI-compatible endpoint", async ({ page, backe
   await dlg.getByRole("textbox", { name: "Model" }).fill("llama3.1:8b");
   await dlg.getByRole("button", { name: "Add model" }).click();
   await expect(dlg).toBeHidden();
-  await expect(assistant(page).getByRole("button", { name: "Model" })).toHaveText("local_llama");
+  // Both backends run the fake provider, so the pill says so instead of naming a model;
+  // the new model is still the selected one in the menu.
+  const pill = assistant(page).getByRole("button", { name: "Model" });
+  await expect(pill).toHaveText("Offline demo");
+  await pill.click();
+  await expect(page.getByRole("menuitemradio", { name: /local_llama/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
   const models = await backend.get<{ models: { name: string; base_url: string | null }[] }>(
     "/settings/models",
   );

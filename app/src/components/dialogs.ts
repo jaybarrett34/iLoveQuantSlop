@@ -2,6 +2,7 @@
 
 import type { Ctx } from "../app/context";
 import { Switch, button, h } from "../lib/dom";
+import { plural } from "../lib/format";
 import { Modal } from "./Modal";
 
 /** NOTICE text from TradingView Lightweight Charts (Apache 2.0), reproduced as its license asks. */
@@ -124,7 +125,7 @@ export class SettingsDialog extends Modal {
     this.status.textContent = [
       `URL ${this.ctx.api.baseUrl}`,
       `Health ${c.phase}`,
-      b ? `Process ${b.phase}${b.restarts ? `, ${b.restarts} restarts` : ""}` : "",
+      b ? `Process ${b.phase}${b.restarts ? `, ${plural(b.restarts, "restart")}` : ""}` : "",
       b?.command ? `Command ${b.command}` : "",
     ]
       .filter(Boolean)

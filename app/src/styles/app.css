@@ -206,9 +206,10 @@
 .chart-head {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  height: 40px;
-  padding: 0 var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-3);
   border-bottom: var(--hairline);
   min-width: 0;
 }
@@ -216,11 +217,10 @@
 .sym {
   display: flex;
   align-items: baseline;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
   min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  white-space: nowrap;
+  flex: 1 1 320px;
 }
 
 .sym-name {
@@ -241,18 +241,20 @@
   color: var(--color-down);
 }
 
+/* wraps under the price on narrow windows instead of being cut off */
 .sym-sub {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
   min-width: 0;
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
 }
 
 .chart-controls {
   display: flex;
   gap: var(--space-2);
   flex: none;
+  margin-left: auto;
 }
 
 .chart-body {
@@ -279,21 +281,21 @@
 .chart-foot {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  height: 28px;
-  padding: 0 var(--space-3);
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+  min-height: 28px;
+  padding: var(--space-1) var(--space-3);
   border-top: var(--hairline);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   min-width: 0;
 }
 
+/* separated by wide spaces; wraps between items rather than truncating */
 .chart-stats {
-  flex: 1 1 auto;
+  flex: 1 1 260px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: pre;
+  white-space: pre-wrap;
 }
 
 .bt-legend {
@@ -301,6 +303,7 @@
   gap: var(--space-2);
   white-space: nowrap;
   flex: none;
+  margin-left: auto;
 }
 
 .chart-panel[data-mode="backtest"] .bt-legend {
@@ -571,13 +574,28 @@
   flex-direction: column;
 }
 
+/* time, side, price, then the reason pushed right; on a narrow chat the reason
+   drops to its own line instead of overlapping the price */
 .fill-row {
-  display: grid;
-  grid-template-columns: 64px 52px 1fr auto;
-  gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
   font-size: var(--text-xs);
   border-bottom: var(--hairline);
   padding: 1px 0;
+}
+
+.fill-row > span {
+  white-space: nowrap;
+}
+
+.fill-row > span:first-child {
+  min-width: 64px;
+}
+
+.fill-reason {
+  margin-left: auto;
+  text-align: right;
 }
 
 .fill-row[data-reason="take_profit"] .fill-reason {
@@ -840,15 +858,42 @@
 
 .confirm-yaml .yaml {
   height: 360px;
+  /* wrap long lines (descriptions) instead of scrolling sideways */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  resize: vertical;
 }
 
 /* ── results ──────────────────────────────────────────────────────────────── */
 
 .results-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  /* fixed-width columns, centered: two panels sit side by side mid-page instead of
+     hugging the left edge of an empty screen */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 520px));
+  justify-content: center;
   gap: var(--space-3);
   align-items: start;
+  padding-top: var(--space-2);
+}
+
+.results-msg[data-empty="true"] {
+  max-width: 560px;
+  margin: 12vh auto 0;
+  padding: var(--space-4);
+  border: var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--color-text);
+}
+
+.results-msg[data-empty="true"] code {
+  padding: var(--space-2);
+  background: var(--color-bg);
+  border: var(--hairline);
+  overflow-wrap: anywhere;
 }
 
 .view-results > * {
@@ -962,6 +1007,17 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-3);
+}
+
+/* trade facts: values read in full ("stop loss"), wrapping rather than truncating */
+.review-facts {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+.review-facts .kv-v {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 .labels-left,
@@ -1168,4 +1224,10 @@
 .setting-row {
   display: flex;
   align-items: center;
+}
+
+.menu-note {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  max-width: 260px;
 }

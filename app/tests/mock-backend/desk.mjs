@@ -80,11 +80,10 @@ export class MockDesk {
     this.drafts.set(ticket.client_id, ticket);
     const checks = this.checks(ticket);
     const verdict = { passed: checks.every((c) => c.passed), checks };
-    const conf = req.calibrated_confidence ?? null;
-    const approve = this.autoApprove && verdict.passed && conf !== null && conf >= 0.6;
-    const auto = { approve, reasons: approve ? [] : ["auto-approve off or below threshold"] };
-    const submitted = approve ? this.submit(ticket, "ai_auto") : null;
-    if (approve) this.approvedToday += 1;
+    // Like the real server: no fitted calibrator, so the stated number passes
+    // through as "identity" and auto-approve stays shut.
+    const conf = req.confidence ?? null;
+    const auto = { approve: false, reasons: ["no fitted calibrator"] };
     const tickUsd = 2; // MNQ: 0.25 points x $0.50 per tick
     const risk = Math.abs(ticket.price - ticket.stop_loss) * tickUsd * ticket.qty;
     const reward = Math.abs(ticket.take_profit - ticket.price) * tickUsd * ticket.qty;
@@ -96,7 +95,8 @@ export class MockDesk {
       risk_usd: risk,
       reward_usd: reward,
       calibrated_confidence: conf,
-      submitted,
+      calibration: "identity",
+      submitted: null,
     };
   }
 

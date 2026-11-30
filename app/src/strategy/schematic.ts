@@ -2,12 +2,16 @@
 
 import type { StrategySpec } from "../api/types";
 import { h } from "../lib/dom";
+import { plural } from "../lib/format";
 
 const WORDS: Record<string, string> = {
   close: "close",
   open: "open",
   high: "high",
   low: "low",
+  volume: "volume",
+  ret1: "1-bar return",
+  ret5: "5-bar return",
   ema20: "EMA 20",
   ema50: "EMA 50",
   ema100: "EMA 100",
@@ -16,21 +20,82 @@ const WORDS: Record<string, string> = {
   rsi14: "RSI 14",
   prior_high: "prior day high",
   prior_low: "prior day low",
+  prior_close: "prior day close",
+  daily_sma20: "20-day average",
+  rth_open: "RTH open",
+  range_pos: "position in the day's range",
   or_high: "opening range high",
   or_low: "opening range low",
-  minute_of_day: "minute of day",
+  minute_of_day: "time of day",
 };
 
-/** Turn an expression like `close > ema20 and rsi14 < 70` into readable words. */
+/** Comparison words for a time of day: `minute_of_day >= 600` reads "from 10:00 CT". */
+const TIME_WORDS: Record<string, string> = {
+  ">=": "from",
+  ">": "after",
+  "<=": "until",
+  "<": "before",
+  "==": "at",
+};
+
+/** The same comparison read from the other side: `600 <= minute_of_day` is `minute_of_day >= 600`. */
+const FLIP: Record<string, string> = { ">=": "<=", "<=": ">=", ">": "<", "<": ">", "==": "==" };
+
+const OPS: [RegExp, string][] = [
+  [/>=/g, " at or above "],
+  [/<=/g, " at or below "],
+  [/==/g, " equals "],
+  [/!=/g, " differs from "],
+  [/>/g, " above "],
+  [/</g, " below "],
+  [/\*/g, " times "],
+  [/\//g, " divided by "],
+  [/\+/g, " plus "],
+  [/(^|[\s(,])-(?=\s*[\w(])/g, "$1 minus "],
+  [/(\w)\s*-\s*/g, "$1 minus "],
+];
+
+const FUNCS: Record<string, string> = {
+  prev: "previous",
+  abs: "size of",
+  min: "lower of",
+  max: "higher of",
+};
+
+/** Minutes after midnight CT as "HH:MM CT". */
+export function clockCT(minutes: number): string {
+  const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
+  const mm = String(Math.round(minutes % 60)).padStart(2, "0");
+  return `${hh}:${mm} CT`;
+}
+
+/** Turn an expression like `close > ema20 and minute_of_day >= 600` into plain words. */
 export function exprWords(expr: string): string {
-  return expr
-    .replace(/\bprev\(([^)]+)\)/g, "previous $1")
-    .replace(/[a-z_][a-z0-9_]*/gi, (w) => WORDS[w] ?? w)
-    .replace(/>=/g, " at or above ")
-    .replace(/<=/g, " at or below ")
-    .replace(/>/g, " above ")
-    .replace(/</g, " below ")
-    .replace(/==/g, " equals ")
+  let s = expr
+    .replace(
+      /\bminute_of_day\s*(>=|<=|==|>|<)\s*(\d+(?:\.\d+)?)/g,
+      (_m, op: string, n: string) => `${TIME_WORDS[op]} ${clockCT(Number(n))}`,
+    )
+    .replace(
+      /(\d+(?:\.\d+)?)\s*(>=|<=|==|>|<)\s*minute_of_day\b/g,
+      (_m, n: string, op: string) => `${TIME_WORDS[FLIP[op] ?? op]} ${clockCT(Number(n))}`,
+    );
+  // Innermost function calls first, so nesting like prev(abs(x)) unwinds.
+  for (let i = 0; i < 5; i += 1) {
+    const next = s.replace(
+      /\b(prev|abs|min|max)\(([^()]*)\)/g,
+      (_m, f: string, args: string) =>
+        `${FUNCS[f]} ${args
+          .split(",")
+          .map((a) => a.trim())
+          .join(" and ")}`,
+    );
+    if (next === s) break;
+    s = next;
+  }
+  for (const [re, word] of OPS) s = s.replace(re, word);
+  return s
+    .replace(/\b[a-z_][a-z0-9_]*\b/gi, (w) => WORDS[w] ?? w)
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -48,7 +113,7 @@ export function describe(spec: StrategySpec): PlainStrategy {
   const order = spec.entry.order ?? "limit";
   const ex = spec.exit ?? {};
   let stop = "1.5 x ATR 14 from entry";
-  if (ex.stop_ticks) stop = `${ex.stop_ticks} ticks from entry`;
+  if (ex.stop_ticks) stop = `${plural(ex.stop_ticks, "tick")} from entry`;
   else if (ex.stop_atr_mult) stop = `${ex.stop_atr_mult} x ATR 14 from entry`;
   if (ex.stop_clamp_ticks)
     stop += `, kept between ${ex.stop_clamp_ticks[0]} and ${ex.stop_clamp_ticks[1]} ticks`;
@@ -58,7 +123,7 @@ export function describe(spec: StrategySpec): PlainStrategy {
     stop,
     target: `${ex.target_r ?? 2} R (${ex.target_r ?? 2} times the stop distance)`,
     filters,
-    session: `${(spec.conditions?.session ?? "rth").toUpperCase()} only, flat by ${ex.flat_by_ct ?? "14:45"} CT, at most ${spec.max_trades_per_day ?? 3} trades a day`,
+    session: `${(spec.conditions?.session ?? "rth").toUpperCase()} only, flat by ${ex.flat_by_ct ?? "14:45"} CT, at most ${plural(spec.max_trades_per_day ?? 3, "trade")} a day`,
   };
 }
 

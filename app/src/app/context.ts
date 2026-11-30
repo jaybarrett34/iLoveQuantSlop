@@ -48,6 +48,8 @@ export class Ctx {
   readonly backend = new Store<BackendStatus | null>(null);
   readonly activeStrategy = new Store<string | null>(null);
   readonly model = new Store<string>("claude");
+  /** The backend's active provider from /health ("fake" means scripted offline replies). */
+  readonly provider = new Store<string | null>(null);
   readonly offline = new Store<boolean>(false);
   readonly bus = new Emitter<AppEvents>();
 
@@ -115,6 +117,7 @@ export class BackendLink {
     const prev = this.ctx.conn.get();
     try {
       const h = await this.ctx.api.health();
+      if (this.ctx.provider.get() !== h.provider) this.ctx.provider.set(h.provider);
       if (prev.phase !== "up") {
         const detail = Object.entries(h.components ?? {})
           .map(([k, v]) => `${k}: ${v}`)
