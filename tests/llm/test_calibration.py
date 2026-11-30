@@ -100,7 +100,9 @@ def test_stacker_learns_to_follow_a_skilled_llm(seeded: Gen, seed: str) -> None:
     d = _calls(seeded(seed), 3000, llm_skill=1.0, feature_skill=0.0)
     st = Stacker(["ret"]).fit(**d)
     up = st.predict_up(["up", "down"], [0.7, 0.7], [{"ret": 0.0}, {"ret": 0.0}])
-    # True P(up | up call) = sigmoid(1) = 0.73; with n=3000 the estimate is within a few points.
+    # True P(up | up call) = sigmoid(1) = 0.731. About 1500 calls per direction, so the
+    # binomial SE of each fitted rate is sqrt(0.73 * 0.27 / 1500) = 0.0115; 0.06 is about 5 SE,
+    # which leaves room for the extra fitted weights (confidence, ret) on three named seeds.
     assert up[0] == pytest.approx(0.73, abs=0.06)
     assert up[1] == pytest.approx(0.27, abs=0.06)
 

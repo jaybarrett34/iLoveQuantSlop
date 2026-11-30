@@ -11,7 +11,7 @@ Conventions (see docs/TESTING.md):
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ilqs.core.models import MNQ, Bar
+from ilqs.core.models import MNQ, Bar, StrategySpec
 from ilqs.core.seeds import rng
 from ilqs.core.settings import Settings
 from ilqs.llm.base import FakeProvider
@@ -46,8 +46,13 @@ def _bars(seed_name: str, n: int, drift: float, sd: float, start: datetime) -> t
 def bars_factory() -> Callable[..., list[Bar]]:
     """Lazily build synthetic 1-minute MNQ bars. Same arguments, same bars, built once."""
 
-    def make(seed_name: str = "default", n: int = 390, drift: float = 0.0, sd: float = 2.5,
-             start: datetime = SESSION_START) -> list[Bar]:
+    def make(
+        seed_name: str = "default",
+        n: int = 390,
+        drift: float = 0.0,
+        sd: float = 2.5,
+        start: datetime = SESSION_START,
+    ) -> list[Bar]:
         return list(_bars(seed_name, n, drift, sd, start))
 
     return make
@@ -57,6 +62,31 @@ def bars_factory() -> Callable[..., list[Bar]]:
 def seeded() -> Callable[[str], np.random.Generator]:
     """``seeded("name")`` returns a generator whose stream depends only on the name."""
     return lambda name: rng("test", name)
+
+
+class MemoryStrategies:
+    """In-memory ``StrategyStore``: list, get and save over a dict. Records every save."""
+
+    def __init__(self, specs: Sequence[StrategySpec] = ()) -> None:
+        self.specs = {s.name: s for s in specs}
+        self.saved: list[StrategySpec] = []
+
+    def list(self) -> list[StrategySpec]:
+        return list(self.specs.values())
+
+    def get(self, name: str) -> StrategySpec:
+        return self.specs[name]
+
+    def save(self, spec: StrategySpec) -> str:
+        self.saved.append(spec)
+        self.specs[spec.name] = spec
+        return f"memory://{spec.name}"
+
+
+@pytest.fixture
+def memory_strategies() -> Callable[..., MemoryStrategies]:
+    """``memory_strategies(specs)``: an in-memory strategy store shared by tools and agents."""
+    return MemoryStrategies
 
 
 @pytest.fixture
@@ -70,16 +100,20 @@ def settings(tmp_path: Path) -> Settings:
     for d in ("cache", "artifacts", "results", "strategies", "labels", "logs"):
         (tmp_path / d).mkdir()
     return Settings(
-        data_dir=tmp_path / "data", cache_dir=tmp_path / "cache", artifacts_dir=tmp_path / "artifacts",
-        results_dir=tmp_path / "results", strategies_dir=tmp_path / "strategies",
-        labels_dir=tmp_path / "labels", log_dir=tmp_path / "logs",
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        artifacts_dir=tmp_path / "artifacts",
+        results_dir=tmp_path / "results",
+        strategies_dir=tmp_path / "strategies",
+        labels_dir=tmp_path / "labels",
+        log_dir=tmp_path / "logs",
     )
 
 
 @pytest.fixture(scope="session")
-def real_data_dir() -> Iterator[Path]:
+def real_data_dir() -> Path:
     """The local data folder, or skip. Mark tests that use it with ``needs_data``."""
     d = Settings().data_dir
     if not (d / "data_upload" / "mnq_history_full.csv.gz").exists():
         pytest.skip("local Databento extract not present")
-    yield d
+    return d

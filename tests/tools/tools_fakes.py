@@ -53,25 +53,6 @@ class SpyBroker:
         return 0, None
 
 
-class MemoryStore:
-    """A ``StrategyStore`` backed by a dict."""
-
-    def __init__(self, specs: Sequence[StrategySpec] = ()) -> None:
-        self.specs = {s.name: s for s in specs}
-        self.saved: list[StrategySpec] = []
-
-    def list(self) -> Sequence[StrategySpec]:
-        return list(self.specs.values())
-
-    def get(self, name: str) -> StrategySpec:
-        return self.specs[name]
-
-    def save(self, spec: StrategySpec) -> object:
-        self.saved.append(spec)
-        self.specs[spec.name] = spec
-        return f"memory://{spec.name}"
-
-
 class ListBarSource:
     """Returns every bar it holds, ignoring the requested range (a sloppy source)."""
 

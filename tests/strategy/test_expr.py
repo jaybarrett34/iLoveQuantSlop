@@ -32,6 +32,8 @@ def test_arithmetic_follows_python_precedence() -> None:
 
 def test_chained_comparison_and_boolean_logic() -> None:
     assert Expression("open < close < 13").mask(ENV).tolist() == [True, False, False, False]
+    # Each link compares neighbours: on bar 1, 11 < 12 holds but 12 < 11.5 does not.
+    assert Expression("ema20 < close < 11.5").mask(ENV).tolist() == [False] * 4
     assert Expression("close > ema20 or atr14 > 3").mask(ENV).tolist() == [False, True, True, False]
     assert Expression("not close > ema20 and close > 0").mask(ENV).tolist() == [
         True,
@@ -106,3 +108,44 @@ def test_evaluating_without_a_needed_column_raises() -> None:
     with pytest.raises(IlqsError) as e:
         compile_expr("rsi14 > 50").mask(ENV)
     assert e.value.code is ErrorCode.E_STRATEGY_INVALID
+
+
+def test_unary_minus_division_and_every_comparison() -> None:
+    np.testing.assert_allclose(Expression("-close / 2").values(ENV)[:3], [-5.0, -6.0, -5.5])
+    np.testing.assert_allclose(Expression("atr14 / 4").values(ENV), [0.5, 0.5, 1.0, 0.5])
+    # open vs close per bar: 9 < 10, 12.5 > 12, 11 == 11, NaN close.
+    expected = {
+        "open < close": [True, False, False, False],
+        "open <= close": [True, False, True, False],
+        "open > close": [False, True, False, False],
+        "open >= close": [False, True, True, False],
+        "open == close": [False, False, True, False],
+        "open != close": [True, True, False, True],  # NaN != x is true, as in NumPy
+    }
+    for source, mask in expected.items():
+        assert Expression(source).mask(ENV).tolist() == mask, source
+
+
+def test_prev_of_a_condition_is_false_on_the_first_bar() -> None:
+    # close > ema20 is [False, True, False, False]; one bar later it is [False, False, True, False].
+    out = Expression("prev(close > ema20)").mask(ENV)
+    assert out.tolist() == [False, False, True, False]
+
+
+def test_boolean_constants_are_not_numbers() -> None:
+    _invalid("close > True")
+
+
+def test_overlong_and_oversized_expressions_are_refused() -> None:
+    long_but_small = "close > " + " " * 480 + "1"  # 489 characters, 5 nodes: allowed
+    Expression(long_but_small)
+    assert "longer than" in _invalid("close > " + "1" * 600).message
+    # 60 additions is well over 200 AST nodes but far under 500 characters.
+    big = " + ".join(["close"] * 60) + " > 0"
+    assert len(big) < 500
+    assert "nodes" in _invalid(big).message
+
+
+def test_errors_carry_the_offending_expression() -> None:
+    err = _invalid("close ** 2")
+    assert err.context["expr"] == "close ** 2"

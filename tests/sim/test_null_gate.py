@@ -33,9 +33,13 @@ def _peeking(win: bool) -> RuleEngine:
     return RuleEngine(rule)
 
 
-@pytest.fixture(scope="module")
-def walk() -> list[Bar]:
-    return random_walk(rng("t", "null-walk"), sigma=1.5)
+WALKS = ("null-walk", "null-walk-b", "null-walk-c")
+
+
+@pytest.fixture(scope="module", params=WALKS)
+def walk(request: pytest.FixtureRequest) -> list[Bar]:
+    """Three named driftless walks, so the result is not one lucky path."""
+    return random_walk(rng("t", request.param), sigma=1.5)
 
 
 def _p(engine: RuleEngine, bars: list[Bar]) -> float:
@@ -44,6 +48,8 @@ def _p(engine: RuleEngine, bars: list[Bar]) -> float:
     return NullGate(shuffles=100).test(run.result.trades, run.templates, bars, seed=3).p_value
 
 
+# With 100 shuffles the smallest attainable p is 1/101. Entries that only ever pick
+# winners sit far in the tail of shuffled timings on every walk, so 0.05 is loose.
 def test_future_peeking_entries_get_a_small_p_value(walk) -> None:
     assert _p(_peeking(win=True), walk) <= 0.05
 
@@ -52,6 +58,6 @@ def test_entries_timed_to_lose_get_a_large_p_value(walk) -> None:
     assert _p(_peeking(win=False), walk) >= 0.95
 
 
-def test_null_gate_rejects_empty_input(walk) -> None:
+def test_null_gate_rejects_empty_input() -> None:
     with pytest.raises(ValueError, match="trade"):
-        NullGate().test([], [], walk, seed=0)
+        NullGate().test([], [], random_walk(rng("t", "null-walk"), sigma=1.5), seed=0)

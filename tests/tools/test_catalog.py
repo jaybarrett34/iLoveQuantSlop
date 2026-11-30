@@ -7,12 +7,13 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from tools_fakes import ListBarSource, MemoryStore, ScriptedRunner, SpyBroker
+from tools_fakes import ListBarSource, ScriptedRunner, SpyBroker
 
 from ilqs.core.models import MNQ, BacktestEvent, Bar, StrategySpec
 from ilqs.tools.registry import ToolRegistry
 
 Factory = Callable[..., ToolRegistry]
+Store = Any  # tests/conftest.py MemoryStrategies
 TICKET: dict[str, Any] = {
     "side": "buy",
     "qty": 1,
@@ -71,7 +72,7 @@ def test_draft_order_ids_are_stable_for_the_same_ticket(registry_with: Factory) 
 
 
 def test_propose_strategy_validates_and_does_not_save(
-    registry_with: Factory, store: MemoryStore, spec_dict: dict[str, Any]
+    registry_with: Factory, store: Store, spec_dict: dict[str, Any]
 ) -> None:
     result = registry_with(strategies=store).call(
         "propose_strategy", {"spec": {**spec_dict, "name": "new_idea"}}
@@ -92,7 +93,7 @@ def test_propose_strategy_rejects_an_invalid_spec(
 
 
 def test_save_strategy_refuses_without_the_confirmed_flag(
-    registry_with: Factory, store: MemoryStore, spec_dict: dict[str, Any]
+    registry_with: Factory, store: Store, spec_dict: dict[str, Any]
 ) -> None:
     reg = registry_with(strategies=store, is_confirmed=lambda _: True)
     result = reg.call("save_strategy", {"spec": spec_dict})
@@ -104,7 +105,7 @@ def test_save_strategy_refuses_without_the_confirmed_flag(
 @pytest.mark.parametrize("hook", [None, lambda _: False], ids=["no_hook", "hook_says_no"])
 def test_save_strategy_refuses_a_self_confirmed_spec(
     registry_with: Factory,
-    store: MemoryStore,
+    store: Store,
     spec_dict: dict[str, Any],
     hook: Callable[[StrategySpec], bool] | None,
 ) -> None:
@@ -116,7 +117,7 @@ def test_save_strategy_refuses_a_self_confirmed_spec(
 
 
 def test_save_strategy_saves_when_flag_and_human_agree(
-    registry_with: Factory, store: MemoryStore, spec_dict: dict[str, Any]
+    registry_with: Factory, store: Store, spec_dict: dict[str, Any]
 ) -> None:
     confirmed = {"test_pullback"}
     reg = registry_with(strategies=store, is_confirmed=lambda s: s.name in confirmed)
@@ -166,7 +167,7 @@ def test_get_bars_rejects_a_reversed_window(registry_with: Factory) -> None:
 
 
 def test_replay_strategy_routes_to_prior_data_and_links_the_run(
-    registry_with: Factory, store: MemoryStore
+    registry_with: Factory, store: Store
 ) -> None:
     events = [
         BacktestEvent(run_id="r1", seq=0, kind="start"),
@@ -183,7 +184,7 @@ def test_replay_strategy_routes_to_prior_data_and_links_the_run(
     assert result.ui_actions == [{"type": "backtest", "mode": "prior_data", "run_id": "r1"}]
 
 
-def test_backtest_without_a_summary_is_an_error(registry_with: Factory, store: MemoryStore) -> None:
+def test_backtest_without_a_summary_is_an_error(registry_with: Factory, store: Store) -> None:
     runner = ScriptedRunner([BacktestEvent(run_id="r2", seq=0, kind="start")])
     reg = registry_with(strategies=store, backtester=runner)
     result = reg.call("run_monte_carlo", {"strategy": "test_pullback", "runs": 5})
@@ -191,7 +192,7 @@ def test_backtest_without_a_summary_is_an_error(registry_with: Factory, store: M
     assert "summary" in (result.error or "")
 
 
-def test_unknown_strategy_is_a_clear_error(registry_with: Factory, store: MemoryStore) -> None:
+def test_unknown_strategy_is_a_clear_error(registry_with: Factory, store: Store) -> None:
     result = registry_with(strategies=store).call("get_strategy", {"name": "nope_nope"})
     assert not result.ok
     assert "nope_nope" in (result.error or "")

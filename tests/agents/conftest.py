@@ -42,23 +42,6 @@ class ListBars:
         return [b for b in self._bars if start <= b.ts < end]
 
 
-class MemoryStrategies:
-    """In-memory strategy store."""
-
-    def __init__(self, specs: list[StrategySpec]) -> None:
-        self.specs = {s.name: s for s in specs}
-
-    def list(self) -> list[StrategySpec]:
-        return list(self.specs.values())
-
-    def get(self, name: str) -> StrategySpec:
-        return self.specs[name]
-
-    def save(self, spec: StrategySpec) -> str:
-        self.specs[spec.name] = spec
-        return f"strategies/{spec.name}.yml"
-
-
 class FakeRunner:
     """``BacktestRunner`` that streams start, one trade and a fixed summary."""
 
@@ -115,11 +98,13 @@ def session_bars(bars_factory: Callable[..., list[Bar]]) -> list[Bar]:
 
 
 @pytest.fixture
-def registry(runner: FakeRunner, session_bars: list[Bar]) -> ToolRegistry:
+def registry(
+    runner: FakeRunner, session_bars: list[Bar], memory_strategies: Callable[..., Any]
+) -> ToolRegistry:
     """The real desk tool registry over fake backends."""
     deps = ToolDeps(
         bar_source=ListBars(session_bars),
-        strategies=MemoryStrategies([spec()]),
+        strategies=memory_strategies([spec()]),
         backtester=runner,
         max_qty=2,
     )

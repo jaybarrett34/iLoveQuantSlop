@@ -138,6 +138,33 @@ def test_bootstrap_ci_brackets_mean_and_narrows_with_n(seeded: Seeded) -> None:
         assert (hi_l - lo_l) < (hi_s - lo_s) / 2
 
 
+def test_bootstrap_percentiles_sit_at_alpha_over_two() -> None:
+    # Statistic = the first resampled index, uniform on 0..99, so the 2.5th and 97.5th
+    # percentiles of the replicates are about 2.5 and 97. With 20 000 replicates the SE
+    # of each sample quantile is sqrt(0.025 * 0.975 / 20 000) * 100 = 0.11 index units;
+    # +-1 unit is about 9 SE. A 5 % / 95 % slip would land near 5 and 94.
+    lo, hi = stats.bootstrap_indices_ci(100, lambda i: float(i[0]), seed=11, n_boot=20_000)
+    assert 1.5 <= lo <= 3.5
+    assert 96.0 <= hi <= 98.0
+
+
+def test_bootstrap_is_reproducible_for_a_seed(seeded: Seeded) -> None:
+    x = seeded("boot-repro").normal(0, 1, 60).tolist()
+    assert stats.bootstrap_ci(x, seed=5, n_boot=300) == stats.bootstrap_ci(x, seed=5, n_boot=300)
+
+
+def test_bootstrap_of_nothing_is_nan() -> None:
+    assert all(math.isnan(v) for v in stats.bootstrap_indices_ci(0, lambda i: 0.0, seed=1))
+    assert all(math.isnan(v) for v in stats.bootstrap_indices_ci(5, lambda i: float("nan"), seed=1))
+
+
+def test_weighted_kappa_rejects_misaligned_or_empty_ratings() -> None:
+    with pytest.raises(ValueError, match="aligned"):
+        stats.cohen_kappa_weighted([1, 2], [1])
+    with pytest.raises(ValueError, match="at least one"):
+        stats.cohen_kappa_weighted([], [])
+
+
 def test_bootstrap_indices_keep_pairs_paired(seeded: Seeded) -> None:
     x = seeded("paired").normal(0, 5, 50)
     y = x - 1.0  # every pair differs by exactly 1

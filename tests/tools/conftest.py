@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from tools_fakes import SPEC, MemoryStore, SpyBroker
+from tools_fakes import SPEC, SpyBroker
 
 from ilqs.core.models import StrategySpec
 from ilqs.tools.catalog import ToolDeps, build_registry
@@ -24,8 +24,9 @@ def spy_broker() -> SpyBroker:
 
 
 @pytest.fixture
-def store() -> MemoryStore:
-    return MemoryStore([StrategySpec.model_validate({**SPEC, "source": "seed"})])
+def store(memory_strategies: Callable[..., Any]) -> Any:
+    """The shared in-memory strategy store holding the one seed spec."""
+    return memory_strategies([StrategySpec.model_validate({**SPEC, "source": "seed"})])
 
 
 @pytest.fixture
