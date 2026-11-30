@@ -1,0 +1,88 @@
+# Full run: the numbers that go in the report.
+#   ilqs eval run configs/full.yaml                     -> results/full.json (Claude)
+#   ilqs eval run configs/full.yaml --provider gemini   -> results/full-gemini.json
+# About 1,660 calls per model: main 900, strategies 400, self-consistency 200,
+# probe 60, volatility 100.
+name: full
+description: The five-test evaluation on the local MNQ extract.
+provider: claude
+seed: 7
+concurrency: 4
+alpha: 0.05
+# The first strategy and framing are the primary ones the headline tests use.
+strategies: [cot, zero_shot, few_shot, role]
+framings: [table, narrative, indicators]
+
+sample:
+  source: store
+  # 300 windows in all: 200 stratified (year x time of day x volatility tercile)
+  # before Claude's cutoff, plus 100 drawn at random after it.
+  #
+  # Net skill: with n=300 a 95% Wilson interval around 50% is about +-5.7
+  # points, and a one-sided exact test at alpha 0.05 has 80% power against a
+  # true hit rate of about 57% (z_0.95 + z_0.80 = 2.49 standard errors of
+  # 0.029). Anything smaller than that is below what this study can see, which
+  # the report says.
+  #
+  # Contamination: 200 pre against 100 post gives a pooled standard error of
+  # about 0.061 for the difference, so a pre-cutoff advantage of about 15
+  # points is detectable with 80% power. A 2:1 split is less efficient than
+  # 150:150 but the post-cutoff span is short (2026-08-03 to 2026-10-09 in
+  # the ProjectX extract) and the pre-cutoff group also feeds every other test.
+  n_windows: 200
+  start: 2021-01-04
+  end: 2026-06-30
+  n_post_cutoff: 100
+  post_cutoff_start: 2026-07-01
+  post_cutoff_end: 2026-10-09
+  horizon_minutes: 15
+  lookback_minutes: 120
+  n_examples: 3
+
+arms:
+  # Headline tests 1, 2, 4, 5: all 300 windows x 3 framings x cot = 900 calls.
+  # Framing: McNemar on 300 paired windows detects a shift of about 8 points
+  # in the share of "up" calls when about 20% of windows are discordant.
+  - {name: main, n_windows: 300, framings: [table, narrative, indicators]}
+  # Prompt strategies: 100 windows x 4 strategies = 400 calls, table framing.
+  # Exploratory: 100 paired windows only detect large differences (about 15
+  # points), so this is reported as a comparison, not a headline test.
+  - {name: strategy, n_windows: 100, framings: [table], strategies: [zero_shot, few_shot, cot, role]}
+  # Self-consistency: 20 windows x 10 samples = 200 calls. 10 samples per
+  # window estimate each window's majority share to within about 0.15; 20
+  # windows give the permutation test 200 answers to shuffle. This sets the
+  # noise floor the framing flip rate is compared against.
+  - {name: consistency, n_windows: 20, n_samples: 10, framings: [table]}
+  # Masked date probe: 60 windows; chance is 1/6 (2021 to 2026), so naming the
+  # true year 30% of the time is detectable (exact binomial, n=60).
+  - {name: probe, kind: probe, n_windows: 60}
+  # Volatility side test: 100 windows against persistence and boosting baselines.
+  - {name: volatility, kind: vol, n_windows: 100}
+
+cutoffs:
+  claude:
+    date: 2026-06-30
+    match: [claude, sonnet, opus, haiku]
+    note: "Training cutoff June 2026 (PRD 4.7)."
+  gemini:
+    date: 2025-01-31
+    confirmed: false
+    match: [gemini]
+    note: "Placeholder. To be confirmed by Camden and recorded in docs/DECISIONS.md."
+
+gbm:
+  # Port of trade-tape ml_ceiling: enough capacity to overfit in sample, so a
+  # null out-of-sample AUC cannot be blamed on underfitting. 4 expanding
+  # walk-forward folds over 300 windows leave 60 test windows per fold.
+  n_splits: 4
+  min_windows: 40
+  max_iter: 200
+  max_depth: 4
+
+agreement:
+  human: labels/review_scores.csv
+  judge: artifacts/judge_scores.jsonl
+
+n_boot: 2000
+n_perm: 2000
+n_bins: 10

@@ -1,0 +1,54 @@
+# Smoke run: proves the whole pipeline end to end in a few seconds.
+# Fake provider (deterministic, no keys, no network) on synthetic sessions, so it
+# runs anywhere, including CI:  ilqs eval run configs/smoke.yaml
+# The numbers it produces are meaningless by design; only the plumbing is tested.
+name: smoke
+description: Pipeline check on synthetic bars with the fake model.
+provider: fake
+seed: 7
+concurrency: 4
+alpha: 0.05
+strategies: [cot, zero_shot, few_shot, role]
+framings: [table, narrative, indicators]
+
+sample:
+  source: synthetic
+  # 16 stratified windows before the cutoff plus 4 after it: 20 in all, the
+  # smallest pool that still gives every test (including the pre/post split)
+  # something to compute.
+  n_windows: 16
+  start: 2025-11-03
+  end: 2026-06-30
+  n_post_cutoff: 4
+  post_cutoff_start: 2026-07-01
+  post_cutoff_end: 2026-10-09
+  # At least 21 sessions: the data package's daily features need 20 prior days.
+  synthetic_days: 24
+  horizon_minutes: 15
+  lookback_minutes: 120
+  n_examples: 2
+
+arms:
+  - {name: main, n_windows: 20, framings: [table, narrative, indicators]}
+  - {name: strategy, n_windows: 8, strategies: [zero_shot, few_shot, cot, role]}
+  - {name: consistency, n_windows: 4, n_samples: 3}
+  - {name: probe, kind: probe, n_windows: 6}
+  - {name: volatility, kind: vol, n_windows: 10}
+
+cutoffs:
+  # A made-up cutoff for the fake model, so the pre/post code path runs.
+  fake: {date: 2026-06-30, match: [fake], note: "Synthetic cutoff for the smoke run."}
+
+gbm:
+  # Too few windows for a real fit; tiny settings only exercise the code.
+  n_splits: 2
+  min_windows: 12
+  max_iter: 20
+  max_depth: 3
+
+agreement:
+  human: labels/review_scores.csv
+
+n_boot: 200
+n_perm: 200
+n_bins: 5

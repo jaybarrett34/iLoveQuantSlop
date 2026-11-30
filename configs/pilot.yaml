@@ -1,0 +1,61 @@
+# Pilot: 20 windows per model on real MNQ bars, to catch parse errors, timeouts,
+# rate limits and prompt problems before the full run spends the call budget.
+#   ilqs eval run configs/pilot.yaml                     -> results/pilot.json (Claude)
+#   ilqs eval run configs/pilot.yaml --provider gemini   -> results/pilot-gemini.json
+# 20 windows cannot detect any realistic edge (a 95% Wilson interval at n=20 is
+# about +-21 points wide); the pilot measures failure rates and latency, not skill.
+name: pilot
+description: Twenty-window shakedown per model on the local MNQ extract.
+provider: claude
+seed: 7
+concurrency: 2
+alpha: 0.05
+strategies: [cot, zero_shot, few_shot, role]
+framings: [table, narrative, indicators]
+
+sample:
+  source: store
+  # 15 pre-cutoff windows (2021 to 2025, the Databento span) plus 5 post-cutoff
+  # (ProjectX, 2026-08-03 onward), so the contamination code sees both groups.
+  n_windows: 15
+  start: 2021-01-04
+  end: 2026-06-30
+  n_post_cutoff: 5
+  post_cutoff_start: 2026-07-01
+  post_cutoff_end: 2026-10-09
+  horizon_minutes: 15
+  lookback_minutes: 120
+  n_examples: 3
+
+arms:
+  # 20 windows x 3 framings x cot = 60 calls.
+  - {name: main, n_windows: 20, framings: [table, narrative, indicators]}
+  # 8 windows x 4 strategies = 32 calls; checks that few-shot prompts build.
+  - {name: strategy, n_windows: 8, strategies: [zero_shot, few_shot, cot, role]}
+  # 5 windows x 5 samples = 25 calls; shows whether repeat samples differ at all.
+  - {name: consistency, n_windows: 5, n_samples: 5}
+  - {name: probe, kind: probe, n_windows: 10}
+  - {name: volatility, kind: vol, n_windows: 10}
+
+cutoffs:
+  claude:
+    date: 2026-06-30
+    match: [claude, sonnet, opus, haiku]
+    note: "Training cutoff June 2026 (PRD 4.7)."
+  gemini:
+    date: 2025-01-31
+    confirmed: false
+    match: [gemini]
+    note: "Placeholder. To be confirmed by Camden and recorded in docs/DECISIONS.md."
+
+gbm:
+  # 20 windows is below min_windows, so the baseline reports "skipped" here.
+  min_windows: 40
+
+agreement:
+  human: labels/review_scores.csv
+  judge: artifacts/judge_scores.jsonl
+
+n_boot: 1000
+n_perm: 1000
+n_bins: 10
