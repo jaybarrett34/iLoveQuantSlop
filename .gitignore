@@ -26,3 +26,5 @@ artifacts/*
 mutants/
 .DS_Store
 .coord/
+results/smoke.*
+results/pilot.*

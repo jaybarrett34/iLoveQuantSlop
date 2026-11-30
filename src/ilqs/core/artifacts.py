@@ -32,12 +32,21 @@ class RunArtifacts:
         self.run_id = run_id
         self.dir = root / run_id
         self.dir.mkdir(parents=True, exist_ok=True)
-        cfg = {**config, "run_id": run_id, "config_hash": stable_seed(json.dumps(config, sort_keys=True, default=str))}
+        cfg = {
+            **config,
+            "run_id": run_id,
+            "config_hash": stable_seed(json.dumps(config, sort_keys=True, default=str)),
+        }
         (self.dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=True))
         self._events = (self.dir / "events.jsonl").open("a")
 
     def event(self, event: str, **payload: Any) -> None:
-        row = {"ts": datetime.now(UTC).isoformat(), "run_id": self.run_id, "event": event, **payload}
+        row = {
+            "ts": datetime.now(UTC).isoformat(),
+            "run_id": self.run_id,
+            "event": event,
+            **payload,
+        }
         self._events.write(json.dumps(row, default=str) + "\n")
         self._events.flush()
 

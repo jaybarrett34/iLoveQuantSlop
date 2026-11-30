@@ -18,9 +18,9 @@ The model never computes a reported number and never sends an order on its own. 
 
 ```bash
 uv sync --all-extras                 # Python 3.11+
-cp .env.example .env                 # nothing is needed for fake mode
+cp .env.example .env                 # defaults to fake mode: no keys needed
 ILQS_PROVIDER=fake uv run ilqs serve # backend on 127.0.0.1:8765, no keys, no network
-cd app && npm install && npm run dev # Electron app (it can also start the backend itself)
+cd app && npm ci && npm run dev      # Electron app (it can also start the backend itself)
 ```
 
 Real data is not in the repo. Put the Databento extract at `data_local/data_upload/mnq_history_full.csv.gz` and the ProjectX 2026 bars at `data_local/data/mnq_2026_raw.json` (see `docs/PRD.md` section 4.1).

@@ -50,6 +50,8 @@ class BrokerClient(Protocol):
 
 @runtime_checkable
 class BacktestRunner(Protocol):
-    def stream(self, spec: StrategySpec, mode: str, seed: int, **opts: object) -> Iterator[BacktestEvent]:
+    def stream(
+        self, spec: StrategySpec, mode: str, seed: int, **opts: object
+    ) -> Iterator[BacktestEvent]:
         """Yield events for the app to animate; the last event is ``summary``."""
         ...

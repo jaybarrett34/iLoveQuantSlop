@@ -1,4 +1,4 @@
-"""Time helpers. Store UTC everywhere; convert to Central Time only for session rules and display."""
+"""Time helpers. Store UTC everywhere; use Central Time only for session rules and display."""
 
 from __future__ import annotations
 
