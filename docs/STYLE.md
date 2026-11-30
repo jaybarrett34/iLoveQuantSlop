@@ -52,6 +52,14 @@ def flip_rate(calls_a: list[Call], calls_b: list[Call]) -> float:
 - Live order submission requires `TSX_ALLOW_EXECUTION=1` and a simulated (practice, Combine or XFA) account. The app refuses LFA (live funded) accounts.
 - Never committed: `.env`, raw Databento or ProjectX bars, fills, account IDs. Real trades are anonymized (account IDs dropped, timestamps shifted) before any LLM sees them, and they only go to Claude, never to Gemini's free tier.
 
+## Scope standard (what we do and do not have)
+
+In: MNQ only. Historical replay chart, live chart from ProjectX, LLM analyst calls (Claude and Gemini), natural-language strategy to spec to backtest, the five evaluation tests, RAG over research notes, trade-review agent, order ticket to a practice or Combine account behind a guardrail and a human click.
+
+Out: other instruments, fine-tuning, autonomous order placement, live funded (LFA) accounts, hosted deployment, Wolfram Alpha, HFT-style anything (prohibited by Topstep).
+
+Anything not on the In list needs a line in docs/DECISIONS.md before it is built.
+
 ## Writing (report, slides, UI)
 
 - Plain, professional English. Short sentences.
