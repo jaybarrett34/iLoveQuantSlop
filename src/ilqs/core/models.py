@@ -359,3 +359,65 @@ class Event(Frozen):
     run_id: str
     event: str
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+# ── windows and streaming events (cross-agent contracts) ─────────────────────
+
+
+class Window(Frozen):
+    """A decision point. ``bars`` end at ``end`` inclusive; nothing later is in here.
+
+    The outcome label lives in ``WindowLabel`` and is stored separately, so prompt
+    builders physically cannot see it.
+    """
+
+    window_id: str
+    instrument: str = "MNQ"
+    end: datetime
+    bars: tuple[Bar, ...]
+    features: dict[str, float] = Field(default_factory=dict)
+    split: Literal["dev", "holdout", "post_cutoff"] = "dev"
+
+
+class WindowLabel(Frozen):
+    window_id: str
+    horizon_minutes: int
+    direction: Direction
+    move_points: float
+    realized_vol_next_hour: float | None = None
+
+
+class BacktestEvent(Frozen):
+    """One step of an animated backtest, streamed to the app over WebSocket.
+
+    kinds: ``start`` (payload: mode, strategy, bars_total, seed), ``bar`` (payload: Bar
+    fields), ``order_placed`` (BracketOrder fields), ``fill`` (Fill fields),
+    ``trade_closed`` (Trade fields), ``summary`` (BacktestStats or MonteCarloSummary
+    fields), ``error`` (error_code, message).
+    """
+
+    run_id: str
+    seq: int
+    kind: Literal["start", "bar", "order_placed", "fill", "trade_closed", "summary", "error"]
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class AccountInfo(Frozen):
+    account_id: str
+    name: str
+    kind: AccountKind
+    balance: float
+    can_trade: bool
+
+
+class DeskState(Frozen):
+    """Everything the live-orders bar shows."""
+
+    last_price: float | None
+    position_qty: int
+    position_avg: float | None
+    working: list[BracketOrder]
+    day_pnl_usd: float
+    auto_approve: bool
+    auto_approved_today: int
+    account: AccountInfo | None
