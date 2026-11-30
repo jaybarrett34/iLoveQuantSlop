@@ -19,6 +19,8 @@ Suites: pytest for Python, Playwright for the Electron app. Both must be green b
 - Statistics are checked against independent references: SciPy (`binomtest`, `contingency` McNemar), statsmodels (Wilson interval), or hand-worked textbook values written in the test with their source.
 - Markers: `slow`, `needs_data` (skips without the local extract), `network` (never runs by default).
 
+- pytest is the suite of record. `pytest -m slow` also runs the Playwright UI suite through `tests/app/test_playwright_suite.py`, so one command covers both.
+
 ## Playwright rules (app/tests)
 
 - Launch the real Electron app with `_electron.launch`, backend in `ILQS_PROVIDER=fake` mode so no keys or network are needed.
@@ -35,4 +37,5 @@ Code written by one agent is never accepted on that agent's word.
 3. The lead reruns those commands from a clean environment (`uv sync`, full `pytest`, `ruff`, `mypy`) before committing an agent's work. A claim of "tests pass" without a rerun counts as untested.
 4. A separate test-audit agent, which wrote none of the code, reads every test file against the rules above, mutation-tests the core modules (`mutmut` on `sim/fill_model.py`, `guardrail/`, `eval/stats.py`, `data/windows.py`, `strategy/expr.py`), and writes `docs/TEST_AUDIT.md`. Each finding is fixed or justified in writing.
 5. A separate verification agent clones the repo fresh, follows the README from zero, runs both suites, and drives the main flows in the app with Playwright, saving screenshots to `app/test-results/` for a human to look at.
-6. Integration tests (`tests/integration/`) exercise the API end to end with the fake provider and the sim broker: chat turn with a tool call, backtest stream, order approve, labels save.
+6. Direct channels. Each agent has a name and gets direct messages from the lead (status checks, contract changes, fix requests) and can message the lead when blocked. A shared board (`.coord/BOARD.md`, not committed) records every interface an agent publishes or needs, so one agent never guesses another's API. The lead resolves conflicts there before code lands.
+7. Integration tests (`tests/integration/`) exercise the API end to end with the fake provider and the sim broker: chat turn with a tool call, backtest stream, order approve, labels save.

@@ -14,8 +14,8 @@ app/dist/
 app/out/
 app/test-results/
 app/playwright-report/
-data/
-data_local
+/data/
+/data_local
 *.parquet
 *.dbn*
 *.csv.gz
@@ -25,3 +25,4 @@ artifacts/*
 !artifacts/.gitkeep
 mutants/
 .DS_Store
+.coord/

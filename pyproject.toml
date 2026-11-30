@@ -37,6 +37,9 @@ dev = [
   "mypy>=1.10",
   "types-PyYAML",
   "mutmut>=2.4",
+  "jsonschema>=4.21",
+  "pdfplumber>=0.11",
+  "reportlab>=4.0",
 ]
 
 [project.scripts]
