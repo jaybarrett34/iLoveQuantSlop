@@ -1,0 +1,26 @@
+# pandoc defaults for the final report. Course format: 12 pt, single spaced,
+# 1 inch margins, US letter. Run from this folder: `pandoc -d defaults.yaml`
+# (or `make report` from the repo root).
+from: markdown+smart
+input-files:
+  - report.md
+  - AI_ACKNOWLEDGEMENTS.md
+  - references.md
+output-file: report.pdf
+pdf-engine: pdflatex
+standalone: true
+number-sections: true
+resource-path: [".", "figures"]
+variables:
+  documentclass: article
+  fontsize: 12pt
+  papersize: letter
+  geometry: [margin=1in]
+  linestretch: 1
+  fontfamily: mathptmx
+  urlcolor: black
+  linkcolor: black
+  header-includes:
+    - \usepackage{microtype}
+    - \renewcommand{\ttdefault}{pcr}
+    - \usepackage{xurl}
