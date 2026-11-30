@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ilqs.api.protocols import StrategyStore
-from ilqs.api.schemas import BacktestRequest
+from ilqs.api.schemas import BacktestErrorPayload, BacktestRequest, BarMessage
 from ilqs.broker.market_stream import MarketFeed
 from ilqs.core.artifacts import RunArtifacts, new_run_id
 from ilqs.core.errors import ErrorCode, IlqsError
@@ -68,7 +68,7 @@ class MarketHub:
         try:
             async for bar in self.feed.stream():
                 extra = await asyncio.to_thread(self.on_bar, bar)
-                self.broadcast({"type": "bar", "bar": bar.model_dump(mode="json")})
+                self.broadcast(BarMessage(bar=bar).model_dump(mode="json"))
                 for msg in extra:
                     self.broadcast(msg)
         except IlqsError as e:
@@ -178,8 +178,12 @@ class BacktestJobs:
     @staticmethod
     def _error(run_id: str, e: IlqsError) -> list[BacktestEvent]:
         log_error(log, e.code, "backtest failed", run_id=run_id, detail=e.message)
-        payload = {"error_code": str(e.code), "message": e.message}
-        return [BacktestEvent(run_id=run_id, seq=0, kind="error", payload=payload)]
+        payload = BacktestErrorPayload(error_code=str(e.code), message=e.message)
+        return [
+            BacktestEvent(
+                run_id=run_id, seq=0, kind="error", payload=payload.model_dump(mode="json")
+            )
+        ]
 
 
 class RecordingRunner:

@@ -1,27 +1,38 @@
-"""Request and response bodies for the HTTP API. Core contracts are reused, not redefined.
+"""The wire contract: every request and response body of the HTTP and WebSocket API.
 
-Shapes follow the app's wire contract (``app/src/api/types.ts``). Requests that
-the app decorates with view-only fields (for example the chat ``view``) ignore
-unknown keys.
+This module is the single source of the contract. Core contracts are reused,
+not redefined. ``WIRE_MODELS`` lists every top-level model that crosses the
+wire; ``ilqs.api.contract`` dumps their JSON schemas to
+``app/src/api/contract.json``, ``tests/api/test_contract.py`` keeps that file in
+step with this module, and ``app/scripts/check-contract.mjs`` fails the app
+build when ``app/src/api/types.ts`` drifts from it. Requests ignore unknown keys.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from ilqs.agents.models import ToolCallRecord
 from ilqs.core.models import (
+    BacktestEvent,
+    BacktestStats,
     Bar,
     BracketOrder,
+    CheckResult,
     DeskState,
     Fill,
     GuardrailVerdict,
+    MarketCall,
+    MonteCarloSummary,
     OrderSource,
     Side,
     StrategySpec,
 )
 from ilqs.guardrail.policy import AutoApproveDecision
+from ilqs.labels.rubric import RubricDimension
+from ilqs.labels.schema import ReviewToScore
 
 CLIENT_ID = r"^[A-Za-z0-9_.:-]{1,64}$"
 
@@ -61,6 +72,27 @@ class BarsResponse(Body):
     bars: list[Bar]
 
 
+# ── market stream (WS /ws/market) ────────────────────────────────────────────
+
+
+class StateMessage(Body):
+    type: Literal["state"] = "state"
+    state: DeskState
+
+
+class BarMessage(Body):
+    type: Literal["bar"] = "bar"
+    bar: Bar
+
+
+class FillMessage(Body):
+    type: Literal["fill"] = "fill"
+    fill: Fill
+
+
+MarketMessage = Annotated[StateMessage | BarMessage | FillMessage, Field(discriminator="type")]
+
+
 # ── chat ─────────────────────────────────────────────────────────────────────
 
 
@@ -78,10 +110,22 @@ class ChatRequest(Loose):
 
 
 class ChatReply(Body):
+    """One assistant turn. ``tool_calls`` items are ``ToolCallRecord`` and
+    ``ui_actions`` items are one of ``UiAction`` (validated by the chat route;
+    kept as dicts here so an unresolved assistant turn also validates)."""
+
     messages: list[ChatMessage]
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     ui_actions: list[dict[str, Any]] = Field(default_factory=list)
     flags: list[str] = Field(default_factory=list)
+
+
+class ChatSocketError(Body):
+    """``WS /ws/chat`` answer when a turn fails (a success is ``{"type": "reply"}`` + ChatReply)."""
+
+    type: Literal["error"] = "error"
+    error_code: str
+    message: str
 
 
 # ── backtests ────────────────────────────────────────────────────────────────
@@ -98,9 +142,28 @@ class BacktestRequest(Loose):
 
 class BacktestStarted(Body):
     run_id: str
-    mode: str
+    mode: Literal["prior_data", "monte_carlo"]
     strategy: str
     ws_path: str
+
+
+class BacktestStartPayload(Body):
+    """Payload of the ``start`` event on ``WS /ws/backtest/{run_id}``."""
+
+    mode: Literal["prior_data", "monte_carlo"]
+    strategy: str
+    bars_total: int
+    warmup_bars: int
+    seed: int
+    date: str | None = None
+    simulated_fills: bool
+
+
+class BacktestErrorPayload(Body):
+    """Payload of an ``error`` event."""
+
+    error_code: str
+    message: str
 
 
 # ── strategies ───────────────────────────────────────────────────────────────
@@ -197,7 +260,55 @@ class SwitchRequest(Loose):
     enabled: bool
 
 
-# ── results, labels, models ──────────────────────────────────────────────────
+# ── chat ui actions ──────────────────────────────────────────────────────────
+
+
+class BacktestAction(Body):
+    """Show a backtest run; the app streams it from ``/ws/backtest/{run_id}``."""
+
+    type: Literal["backtest"] = "backtest"
+    mode: Literal["prior_data", "monte_carlo"]
+    run_id: str
+    strategy: str | None = None
+    date: str | None = None
+    seed: int | None = None
+    runs: int | None = None
+    tool: str | None = None
+
+
+class ConfirmStrategyAction(Body):
+    """Open the strategy confirm window on a proposed spec (nothing is saved yet)."""
+
+    type: Literal["confirm_strategy"] = "confirm_strategy"
+    spec: StrategySpec
+    yaml: str
+
+
+class SignalAction(Body):
+    """Show a market call with its calibrated confidence and checks."""
+
+    type: Literal["signal"] = "signal"
+    call: MarketCall
+    calibrated_confidence: float | None = None
+    checks: list[CheckResult] = Field(default_factory=list)
+
+
+class ErrorAction(Body):
+    """An action the backend could not prepare (for example a ticket the guardrail refused)."""
+
+    type: Literal["error"] = "error"
+    error_code: str
+    message: str
+
+
+UiAction = Annotated[
+    TicketView | BacktestAction | ConfirmStrategyAction | SignalAction | ErrorAction,
+    Field(discriminator="type"),
+]
+UI_ACTION: TypeAdapter[Any] = TypeAdapter(UiAction)
+
+
+# ── results, labels, notes ───────────────────────────────────────────────────
 
 
 class ResultsList(Body):
@@ -206,6 +317,19 @@ class ResultsList(Body):
 
 class LabelSets(Body):
     sets: list[str]
+
+
+class LabelRows(Body):
+    """One label set's CSV rows (sorted by id), each cell as text plus an ``id`` key."""
+
+    set: str
+    rows: list[dict[str, str]]
+
+
+class LabelSaveRequest(Loose):
+    """One row to insert or replace by its id column."""
+
+    row: dict[str, Any]
 
 
 class LabelSaveResult(Body):
@@ -217,6 +341,30 @@ class LabelSaveResult(Body):
 class LabelExportResult(Body):
     ok: bool
     path: str
+
+
+class RubricResponse(Body):
+    dimensions: list[RubricDimension]
+
+
+class ReviewQueue(Body):
+    items: list[ReviewToScore]
+
+
+class NoteRef(Body):
+    id: str
+    title: str
+
+
+class NotesResponse(Body):
+    notes: list[NoteRef]
+
+
+class OfflineState(Body):
+    enabled: bool
+
+
+# ── models ───────────────────────────────────────────────────────────────────
 
 
 class NewModel(Loose):
@@ -246,3 +394,64 @@ class ModelSettings(Body):
     models: list[ModelEntry]
     active: str
     offline: bool
+
+
+# ── the contract ─────────────────────────────────────────────────────────────
+
+RESPONSE_MODELS: tuple[type[BaseModel], ...] = (
+    ErrorBody,
+    HealthResponse,
+    BarsResponse,
+    StateMessage,
+    BarMessage,
+    FillMessage,
+    DeskState,
+    ChatReply,
+    ChatSocketError,
+    ToolCallRecord,
+    TicketView,
+    BacktestAction,
+    ConfirmStrategyAction,
+    SignalAction,
+    ErrorAction,
+    BacktestStarted,
+    BacktestEvent,
+    BacktestStartPayload,
+    BacktestErrorPayload,
+    BacktestStats,
+    MonteCarloSummary,
+    StrategyDoc,
+    StrategyList,
+    SaveStrategyResponse,
+    SubmitResponse,
+    ApproveResult,
+    OkResponse,
+    CancelAllResponse,
+    FlattenResponse,
+    ResultsList,
+    LabelSets,
+    LabelRows,
+    LabelSaveResult,
+    LabelExportResult,
+    RubricResponse,
+    ReviewQueue,
+    NotesResponse,
+    OfflineState,
+    ModelSettings,
+)
+"""Every body the backend sends (HTTP responses, WebSocket messages and event payloads)."""
+
+REQUEST_MODELS: tuple[type[BaseModel], ...] = (
+    ChatRequest,
+    BacktestRequest,
+    SaveStrategyRequest,
+    DraftRequest,
+    ApproveRequest,
+    RejectRequest,
+    SwitchRequest,
+    LabelSaveRequest,
+    ModelSettingsUpdate,
+)
+"""Every body the app sends."""
+
+WIRE_MODELS: tuple[type[BaseModel], ...] = RESPONSE_MODELS + REQUEST_MODELS

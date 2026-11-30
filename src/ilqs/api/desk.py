@@ -20,7 +20,14 @@ from typing import Any
 from pydantic import ValidationError
 
 from ilqs.api.fallbacks.indicators import atr
-from ilqs.api.schemas import ApproveResult, DraftRequest, SubmitResponse, TicketView
+from ilqs.api.schemas import (
+    ApproveResult,
+    DraftRequest,
+    FillMessage,
+    StateMessage,
+    SubmitResponse,
+    TicketView,
+)
 from ilqs.broker.account_guard import ExecutionGate
 from ilqs.broker.events import EventLog
 from ilqs.broker.market_stream import MarketFeed
@@ -117,9 +124,9 @@ class Desk:
             for f in fills:
                 self.events.emit("fill", **f.model_dump(mode="json"))
             msgs: list[dict[str, Any]] = [
-                {"type": "fill", "fill": f.model_dump(mode="json")} for f in fills
+                FillMessage(fill=f).model_dump(mode="json") for f in fills
             ]
-            msgs.append({"type": "state", "state": self.state().model_dump(mode="json")})
+            msgs.append(StateMessage(state=self.state()).model_dump(mode="json"))
             return msgs
 
     def on_reconnect(self) -> None:

@@ -298,6 +298,10 @@ class LabelsStore:
     def _table(self, name: str) -> CsvTable[Any]:
         return self.store.reviews if self._check(name) == REVIEW_SET else self.store.questions
 
+    def queue(self) -> list[ReviewToScore]:
+        """Queued trade reviews waiting for a human score, in queue order."""
+        return self.store.queue()
+
     def read(self, name: str) -> list[dict[str, str]]:
         """CSV rows of one set, sorted by id, each with an extra ``id`` key."""
         return [{"id": r.row_id, **r.to_record()} for r in self._table(name).rows()]

@@ -93,9 +93,10 @@ class TurnResult(BaseModel):
     error_code: str | None = None
 
     def to_api(self) -> dict[str, Any]:
-        """The ``{messages, tool_calls, ui_actions}`` dict for ``ilqs.api``."""
+        """The ``{messages, tool_calls, ui_actions, flags}`` dict for ``ilqs.api``."""
         return {
             "messages": [{"role": m.role, "content": m.content} for m in self.messages],
             "tool_calls": [t.model_dump(mode="json") for t in self.tool_calls],
             "ui_actions": list(self.ui_actions),
+            "flags": [f.token for f in self.flags],
         }

@@ -22,10 +22,12 @@ from ilqs.core.errors import ErrorCode, IlqsError
 from ilqs.core.logging import get_logger, log_error
 from ilqs.core.models import BracketOrder, StrategySpec
 from ilqs.core.settings import Settings
+from ilqs.data.features import latest_indicators
 from ilqs.llm.base import LLMProvider
 from ilqs.llm.calibration import IsotonicCalibrator, calibration_path
 from ilqs.strategy.io import spec_to_yaml, validate_spec
 from ilqs.tools.catalog import ToolDeps, build_registry
+from ilqs.tools.mcp_server import lazy_notes_search
 
 log = get_logger("api.context")
 
@@ -91,6 +93,8 @@ class AppContext:
         tools = build_registry(
             ToolDeps(
                 bar_source=services.bars,
+                indicators=latest_indicators,
+                notes_search=lazy_notes_search(s),
                 strategies=services.strategies,
                 backtester=RecordingRunner(services.runner, jobs),
                 broker=services.broker,

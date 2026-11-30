@@ -37,7 +37,6 @@ def offline_app(
         settings.strategies_dir.mkdir(parents=True, exist_ok=True)
         for path in (REPO_ROOT / "strategies").glob("*.yml"):
             shutil.copy(path, settings.strategies_dir / path.name)
-    services = build_services(
-        settings, env={"ILQS_PROVIDER": "fake"}, **{"pace_seconds": 0.0, **overrides}
-    )
+    settings.provider = "fake"
+    services = build_services(settings, env={}, **{"pace_seconds": 0.0, **overrides})
     return create_app(services=services, chat_provider=chat_provider)

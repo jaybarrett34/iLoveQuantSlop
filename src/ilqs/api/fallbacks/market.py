@@ -1,6 +1,8 @@
 """Synthetic MNQ bars: a seeded random walk per regular-hours session.
 
-Labeled as synthetic everywhere it is shown. Same day, same bars.
+Sessions chain: each day opens at a seeded daily level and its walk is pulled
+to close at the next weekday's level, so prior-day and multi-day indicators
+are meaningful. Labeled as synthetic everywhere it is shown. Same day, same bars.
 """
 
 from __future__ import annotations
@@ -53,13 +55,74 @@ def session_open(day: date) -> datetime:
     return datetime.combine(day, RTH_OPEN, tzinfo=CT).astimezone(UTC)
 
 
-@lru_cache(maxsize=256)
+LEVEL_ANCHOR = date(2020, 1, 1)
+LEVEL_DAYS = 12 * 366
+
+
+@lru_cache(maxsize=8)
+def _daily_opens(base: float, sd: float) -> np.ndarray:
+    """Seeded RTH open level for every calendar day from ``LEVEL_ANCHOR``.
+
+    A random walk with the same daily spread as one session of ``sd`` per
+    minute, so consecutive days connect and multi-day indicators (prior-day
+    levels, 20-day SMA) behave like a market rather than unrelated days.
+    """
+    g = rng("synthetic-levels", base, sd)
+    steps = g.normal(0.0, sd * np.sqrt(RTH_MINUTES), size=LEVEL_DAYS)
+    return np.asarray(base + np.concatenate(([0.0], np.cumsum(steps[:-1]))))
+
+
+def _level(day: date, base: float, sd: float) -> float:
+    i = (day - LEVEL_ANCHOR).days
+    levels = _daily_opens(base, sd)
+    return float(levels[i]) if 0 <= i < len(levels) else base
+
+
+def _next_weekday(day: date) -> date:
+    d = day + timedelta(days=1)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d
+
+
+def bridged_session(
+    g: np.random.Generator, start: datetime, n: int, p0: float, p1: float, sd: float
+) -> list[Bar]:
+    """``n`` one-minute bars of a random walk from ``p0`` pulled to close near ``p1``.
+
+    Args:
+        g: Seeded generator.
+        start: Open time of the first bar, aware UTC.
+        n: Number of bars.
+        p0: First open.
+        p1: Level the session closes at (before tick rounding).
+        sd: Per-minute close-to-close standard deviation in points.
+
+    Returns:
+        Consistent OHLC bars, each open equal to the previous close.
+    """
+    closes = p0 + np.cumsum(g.normal(0.0, sd, size=n))
+    closes += (p1 - closes[-1]) * np.arange(1, n + 1) / n
+    wick = np.abs(g.normal(0.0, sd * 0.6, size=(n, 2)))
+    out: list[Bar] = []
+    o = MNQ.round_to_tick(p0)
+    for i in range(n):
+        c = MNQ.round_to_tick(float(closes[i]))
+        h = MNQ.round_to_tick(max(o, c) + float(wick[i, 0]))
+        lo = MNQ.round_to_tick(min(o, c) - float(wick[i, 1]))
+        out.append(Bar(ts=start + timedelta(minutes=i), o=o, h=h, l=lo, c=c, v=float(50 + i % 40)))
+        o = c
+    return out
+
+
+@lru_cache(maxsize=512)
 def _session(day: date, base: float, sd: float) -> tuple[Bar, ...]:
     if day.weekday() >= 5:
         return ()
     g = rng("synthetic-session", day.isoformat())
-    p0 = base + float(g.normal(0, 150))
-    return tuple(random_walk_bars(g, session_open(day), RTH_MINUTES, p0, sd))
+    p0 = _level(day, base, sd)
+    p1 = _level(_next_weekday(day), base, sd)
+    return tuple(bridged_session(g, session_open(day), RTH_MINUTES, p0, p1, sd))
 
 
 class SyntheticBarSource:

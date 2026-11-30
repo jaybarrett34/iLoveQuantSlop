@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
 from ilqs.api.context import AppContext, ctx
-from ilqs.api.schemas import BacktestRequest, BacktestStarted
+from ilqs.api.schemas import BacktestErrorPayload, BacktestRequest, BacktestStarted
 from ilqs.api.streams import bar_delay
 from ilqs.core.errors import IlqsError
 from ilqs.core.models import BacktestEvent
@@ -44,7 +44,9 @@ async def stream(
                 run_id=run_id,
                 seq=0,
                 kind="error",
-                payload={"error_code": str(e.code), "message": e.message},
+                payload=BacktestErrorPayload(error_code=str(e.code), message=e.message).model_dump(
+                    mode="json"
+                ),
             )
         ]
     delay = bar_delay(events, c.services.pace_seconds, speed or (req.speed if req else 1.0))

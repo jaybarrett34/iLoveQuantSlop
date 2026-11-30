@@ -149,3 +149,14 @@ def test_market_socket_sends_state_then_each_bar_with_state(settings):
         assert kinds == ["state", "bar", "state", "bar", "state"]
         second = feed.source.bars(feed.start, feed.start + timedelta(minutes=2))[-1]
         assert c.get("/state").json()["last_price"] == second.c
+
+
+def test_fake_mode_comes_from_settings_not_the_environment(settings, monkeypatch):
+    from ilqs.api.services import build_services
+
+    monkeypatch.setenv("ILQS_PROVIDER", "fake")
+    settings.provider = "claude"
+    assert build_services(settings).fake is False
+    monkeypatch.delenv("ILQS_PROVIDER")
+    settings.provider = "fake"
+    assert build_services(settings).fake is True

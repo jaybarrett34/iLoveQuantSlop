@@ -151,7 +151,8 @@ def build_services(
 
     Args:
         settings: Defaults to ``get_settings()``.
-        env: Environment for ``ILQS_PROVIDER`` (defaults to ``os.environ``).
+        env: Environment for added models' API keys (defaults to ``os.environ``).
+            Fake mode comes from ``settings.provider`` (``ILQS_PROVIDER``), not from here.
         **overrides: Any ``Services`` field, used as given (tests inject brokers,
             feeds, scripted providers and ``pace_seconds=0``).
 
@@ -159,8 +160,8 @@ def build_services(
         A ready ``Services``.
     """
     s = settings or get_settings()
-    environ = os.environ if env is None else env
-    fake = environ.get("ILQS_PROVIDER", "").lower() == "fake"
+    fake = s.provider.lower() == "fake"
+    environ = {**(os.environ if env is None else env), "ILQS_PROVIDER": s.provider}
     hooks: list[Callable[[], None]] = []
     bars = overrides.pop("bars", None) or history_source(s, fake)
     px = None if fake else projectx_broker(s)

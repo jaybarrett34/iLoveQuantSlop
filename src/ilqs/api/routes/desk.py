@@ -20,6 +20,7 @@ from ilqs.api.schemas import (
     HealthResponse,
     OkResponse,
     RejectRequest,
+    StateMessage,
     SwitchRequest,
     TicketView,
 )
@@ -29,6 +30,7 @@ from ilqs.core.timeutil import utc
 router = APIRouter()
 Ctx = Annotated[AppContext, Depends(ctx)]
 TIMEFRAMES = {"1m": 1, "5m": 5}
+LOOKBACK = timedelta(days=5)
 
 
 def resample(bars: list[Bar], minutes: int) -> list[Bar]:
@@ -63,11 +65,15 @@ def bars(
     timeframe: Literal["1m", "5m"] = "1m",
     limit: Annotated[int, Query(ge=1, le=20_000)] = 390,
 ) -> BarsResponse:
-    """Bars in ``[start, end)``; by default the last ``limit`` bars before desk time."""
+    """Bars in ``[start, end)``; by default the last ``limit`` bars before desk time.
+
+    Without ``start`` the lookback spans at least ``LOOKBACK`` so the closed hours
+    between sessions do not leave the chart short of ``limit`` bars.
+    """
     c.desk.prime()
     minutes = TIMEFRAMES[timeframe]
     stop = utc(end) if end else c.desk.now()
-    begin = utc(start) if start else stop - timedelta(minutes=limit * minutes)
+    begin = utc(start) if start else stop - max(timedelta(minutes=limit * minutes), LOOKBACK)
     out = resample(c.services.bars.bars(begin, stop), minutes)[-limit:]
     return BarsResponse(
         source=c.services.components.get("bars", "bars"), timeframe=timeframe, bars=out
@@ -81,7 +87,7 @@ async def ws_market(ws: WebSocket) -> None:
     await ws.accept()
     q = c.hub.subscribe()
     try:
-        await ws.send_json({"type": "state", "state": c.desk.state().model_dump(mode="json")})
+        await ws.send_json(StateMessage(state=c.desk.state()).model_dump(mode="json"))
         while (msg := await q.get()) is not None:
             await ws.send_json(msg)
         with contextlib.suppress(RuntimeError):

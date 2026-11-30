@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     notes_dir: Path = Field(default=REPO_ROOT / "corpus" / "notes")
     log_dir: Path = Field(default=REPO_ROOT / "logs")
 
+    provider: str = "claude"  # ILQS_PROVIDER; "fake" runs the app with no keys or network
     default_model: str = "claude"  # registry key: claude | gemini | <added>
     claude_model: str = "sonnet"
     gemini_model: str = "gemini-3-flash-preview"

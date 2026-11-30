@@ -4,17 +4,24 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Depends
 
 from ilqs.api.context import AppContext, ctx
 from ilqs.api.fallbacks.stores import safe_name
 from ilqs.api.schemas import (
     LabelExportResult,
+    LabelRows,
+    LabelSaveRequest,
     LabelSaveResult,
     LabelSets,
     ModelSettings,
     ModelSettingsUpdate,
+    NoteRef,
+    NotesResponse,
+    OfflineState,
     ResultsList,
+    ReviewQueue,
+    RubricResponse,
     SaveStrategyRequest,
     SaveStrategyResponse,
     StrategyDoc,
@@ -102,38 +109,37 @@ def export_labels_alias(c: Ctx) -> LabelExportResult:
     return _export(c)
 
 
-@router.get("/labels/{set_name}")
-def read_labels(set_name: str, c: Ctx) -> dict[str, Any]:
-    """One label set in the Labels tab's shape (rows sorted by id)."""
-    return c.services.labels.view(set_name)
+@router.get("/labels/{set_name}", response_model=LabelRows)
+def read_labels(set_name: str, c: Ctx) -> LabelRows:
+    """One label set's CSV rows, sorted by id."""
+    return LabelRows(set=set_name, rows=c.services.labels.read(set_name))
 
 
 @router.post("/labels/{set_name}", response_model=LabelSaveResult)
-def save_label(set_name: str, c: Ctx, body: Annotated[dict[str, Any], Body()]) -> LabelSaveResult:
-    """Insert or replace one row by id. Accepts the row bare or as ``{"row": {...}}``."""
-    row = body.get("row") if isinstance(body.get("row"), dict) else body
-    n = c.services.labels.save_row(set_name, row)
+def save_label(set_name: str, req: LabelSaveRequest, c: Ctx) -> LabelSaveResult:
+    """Insert or replace one row (``{"row": {...}}``) by its id column."""
+    n = c.services.labels.save_row(set_name, req.row)
     path = c.services.settings.labels_dir / f"{set_name}.csv"
     c.desk.events.emit("label_saved", set=set_name, rows=n)
     return LabelSaveResult(ok=True, rows=n, path=str(path))
 
 
-@router.get("/rubric")
-def rubric() -> dict[str, Any]:
+@router.get("/rubric", response_model=RubricResponse)
+def rubric() -> RubricResponse:
     """The review rubric, the same one the LLM judge uses."""
-    return {"dimensions": [d.model_dump(mode="json") for d in DIMENSIONS]}
+    return RubricResponse(dimensions=list(DIMENSIONS))
 
 
-@router.get("/reviews/queue")
-def review_queue(c: Ctx) -> dict[str, Any]:
-    """Trade reviews waiting for a human score."""
-    return {"items": c.services.labels.view("review_scores")["items"]}
+@router.get("/reviews/queue", response_model=ReviewQueue)
+def review_queue(c: Ctx) -> ReviewQueue:
+    """Trade reviews waiting for a human score, in queue order."""
+    return ReviewQueue(items=c.services.labels.queue())
 
 
-@router.get("/notes")
-def notes(c: Ctx) -> dict[str, Any]:
+@router.get("/notes", response_model=NotesResponse)
+def notes(c: Ctx) -> NotesResponse:
     """Research notes that a question may cite (id and title)."""
-    return {"notes": note_titles(c.services.settings.notes_dir)}
+    return NotesResponse(notes=[NoteRef(**n) for n in note_titles(c.services.settings.notes_dir)])
 
 
 # ── models and offline mode ──────────────────────────────────────────────────
@@ -153,8 +159,8 @@ def update_models(req: ModelSettingsUpdate, c: Ctx) -> ModelSettings:
     return out
 
 
-@router.post("/settings/offline")
-def set_offline(req: SwitchRequest, c: Ctx) -> dict[str, bool]:
+@router.post("/settings/offline", response_model=OfflineState)
+def set_offline(req: SwitchRequest, c: Ctx) -> OfflineState:
     """Offline mode on or off: LLM calls are served from the response cache only."""
     out = c.models.update(ModelSettingsUpdate(offline=req.enabled))
-    return {"enabled": out.offline}
+    return OfflineState(enabled=out.offline)

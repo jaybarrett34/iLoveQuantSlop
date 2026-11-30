@@ -50,7 +50,7 @@ def test_label_save_rejects_out_of_range_scores(client, settings):
         "overall": 3,
         "note": "",
     }
-    res = client.post("/labels/review_scores", json=row)
+    res = client.post("/labels/review_scores", json={"row": row})
     assert res.status_code == 422
     assert not (settings.labels_dir / "review_scores.csv").exists()
 

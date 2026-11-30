@@ -53,8 +53,12 @@ SERVER_NAME = "ilqs"
 RegistryFactory = Callable[[Settings], ToolRegistry]
 
 
-def _lazy_notes_search(settings: Settings) -> Callable[[str, int], list[Any]]:
-    """``search_notes`` backend that builds (or loads) the RAG index on first use."""
+def lazy_notes_search(settings: Settings) -> Callable[[str, int], list[Any]]:
+    """``search_notes`` backend over ``settings.notes_dir``.
+
+    The RAG index is built (or loaded from ``cache/rag``) once, on the first search,
+    so starting the API or the MCP server stays fast.
+    """
 
     @lru_cache(maxsize=1)
     def retriever() -> Any:
@@ -70,7 +74,7 @@ def _lazy_notes_search(settings: Settings) -> Callable[[str, int], list[Any]]:
 
 def default_deps(settings: Settings) -> ToolDeps:
     """Dependencies this package can provide by itself."""
-    return ToolDeps(notes_search=_lazy_notes_search(settings), max_qty=settings.max_position)
+    return ToolDeps(notes_search=lazy_notes_search(settings), max_qty=settings.max_position)
 
 
 def default_factory(settings: Settings) -> ToolRegistry:

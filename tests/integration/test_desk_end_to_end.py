@@ -118,15 +118,15 @@ def test_label_save_writes_exactly_one_sorted_row(make_client, settings):
     raw = path.read_bytes()
     assert b"\r\n" not in raw
     assert raw.decode().count("\n") == 2  # header plus one row
-    client.post("/labels/review_scores", json=score("r-1"))
-    client.post("/labels/review_scores", json={**score("r-2"), "overall": 2})  # replace, not add
+    client.post("/labels/review_scores", json={"row": score("r-1")})
+    client.post("/labels/review_scores", json={"row": {**score("r-2"), "overall": 2}})
     with path.open(newline="") as f:
         rows = list(csv.DictReader(f))
     assert [r["review_id"] for r in rows] == ["r-1", "r-2"]
     assert rows[1]["overall"] == "2"
     assert rows[1]["note"] == "multi line note"
     view = client.get("/labels/review_scores").json()
-    assert [r["trade_id"] for r in view["rows"]] == ["r-1", "r-2"]
+    assert [r["review_id"] for r in view["rows"]] == ["r-1", "r-2"]
 
 
 def test_fake_mode_suggested_prompts_call_their_tools(settings):
