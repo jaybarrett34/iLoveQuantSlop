@@ -1,0 +1,160 @@
+"""Content routes: strategies, results, labels, the rubric and notes, and model settings."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, Depends
+
+from ilqs.api.context import AppContext, ctx
+from ilqs.api.fallbacks.stores import safe_name
+from ilqs.api.schemas import (
+    LabelExportResult,
+    LabelSaveResult,
+    LabelSets,
+    ModelSettings,
+    ModelSettingsUpdate,
+    ResultsList,
+    SaveStrategyRequest,
+    SaveStrategyResponse,
+    StrategyDoc,
+    StrategyList,
+    SwitchRequest,
+)
+from ilqs.core.errors import ErrorCode, IlqsError
+from ilqs.labels.rubric import DIMENSIONS
+from ilqs.labels.store import note_titles
+from ilqs.strategy.io import spec_from_yaml, spec_to_yaml
+
+router = APIRouter()
+Ctx = Annotated[AppContext, Depends(ctx)]
+
+
+# ── strategies ───────────────────────────────────────────────────────────────
+
+
+@router.get("/strategies", response_model=StrategyList)
+def list_strategies(c: Ctx) -> StrategyList:
+    """Every saved strategy as spec plus YAML."""
+    specs = c.services.strategies.list()
+    return StrategyList(strategies=[StrategyDoc(spec=s, yaml=spec_to_yaml(s)) for s in specs])
+
+
+@router.get("/strategies/{name}", response_model=StrategyDoc)
+def get_strategy(name: str, c: Ctx) -> StrategyDoc:
+    """One strategy as a spec and as YAML."""
+    spec = c.services.strategies.get(safe_name(name, "strategy"))
+    return StrategyDoc(spec=spec, yaml=spec_to_yaml(spec))
+
+
+@router.post("/strategies", response_model=SaveStrategyResponse)
+def save_strategy(req: SaveStrategyRequest, c: Ctx) -> SaveStrategyResponse:
+    """The human's Confirm: validate the spec (object or YAML) and write ``<name>.yml``."""
+    spec = spec_from_yaml(req.yaml) if req.yaml else req.spec
+    if spec is None:
+        raise IlqsError(ErrorCode.E_STRATEGY_INVALID, "send spec or yaml")
+    path = str(c.services.strategies.save(spec))
+    c.desk.events.emit("strategy_saved", name=spec.name, path=path)
+    return SaveStrategyResponse(
+        ok=True, name=spec.name, path=path, spec=spec, yaml=spec_to_yaml(spec)
+    )
+
+
+# ── results ──────────────────────────────────────────────────────────────────
+
+
+@router.get("/results", response_model=ResultsList)
+def list_results(c: Ctx) -> ResultsList:
+    """Names of ``results/*.json``."""
+    return ResultsList(results=c.services.results.names())
+
+
+@router.get("/results/{name}")
+def get_result(name: str, c: Ctx) -> dict[str, Any]:
+    """One result file, as written by the eval runner."""
+    return c.services.results.get(name)
+
+
+# ── labels ───────────────────────────────────────────────────────────────────
+
+
+def _export(c: AppContext) -> LabelExportResult:
+    out = c.services.labels.export()
+    c.desk.events.emit("labels_exported", path=out["path"])
+    return LabelExportResult(ok=True, path=str(out["path"]))
+
+
+@router.get("/labels", response_model=LabelSets)
+def label_sets(c: Ctx) -> LabelSets:
+    """Label set names."""
+    return LabelSets(sets=c.services.labels.sets())
+
+
+@router.post("/labels/export", response_model=LabelExportResult)
+def export_labels(c: Ctx) -> LabelExportResult:
+    """Write ``results/labels_summary.json``."""
+    return _export(c)
+
+
+@router.post("/export/labels", response_model=LabelExportResult)
+def export_labels_alias(c: Ctx) -> LabelExportResult:
+    """Same as ``POST /labels/export`` (the path the Labels tab calls)."""
+    return _export(c)
+
+
+@router.get("/labels/{set_name}")
+def read_labels(set_name: str, c: Ctx) -> dict[str, Any]:
+    """One label set in the Labels tab's shape (rows sorted by id)."""
+    return c.services.labels.view(set_name)
+
+
+@router.post("/labels/{set_name}", response_model=LabelSaveResult)
+def save_label(set_name: str, c: Ctx, body: Annotated[dict[str, Any], Body()]) -> LabelSaveResult:
+    """Insert or replace one row by id. Accepts the row bare or as ``{"row": {...}}``."""
+    row = body.get("row") if isinstance(body.get("row"), dict) else body
+    n = c.services.labels.save_row(set_name, row)
+    path = c.services.settings.labels_dir / f"{set_name}.csv"
+    c.desk.events.emit("label_saved", set=set_name, rows=n)
+    return LabelSaveResult(ok=True, rows=n, path=str(path))
+
+
+@router.get("/rubric")
+def rubric() -> dict[str, Any]:
+    """The review rubric, the same one the LLM judge uses."""
+    return {"dimensions": [d.model_dump(mode="json") for d in DIMENSIONS]}
+
+
+@router.get("/reviews/queue")
+def review_queue(c: Ctx) -> dict[str, Any]:
+    """Trade reviews waiting for a human score."""
+    return {"items": c.services.labels.view("review_scores")["items"]}
+
+
+@router.get("/notes")
+def notes(c: Ctx) -> dict[str, Any]:
+    """Research notes that a question may cite (id and title)."""
+    return {"notes": note_titles(c.services.settings.notes_dir)}
+
+
+# ── models and offline mode ──────────────────────────────────────────────────
+
+
+@router.get("/settings/models", response_model=ModelSettings)
+def models(c: Ctx) -> ModelSettings:
+    """Chat models, the active one, and the offline switch."""
+    return c.models.view()
+
+
+@router.post("/settings/models", response_model=ModelSettings)
+def update_models(req: ModelSettingsUpdate, c: Ctx) -> ModelSettings:
+    """Add an OpenAI-compatible model, pick the active one, or flip offline mode."""
+    out = c.models.update(req)
+    c.desk.events.emit("model_settings", active=out.active, offline=out.offline)
+    return out
+
+
+@router.post("/settings/offline")
+def set_offline(req: SwitchRequest, c: Ctx) -> dict[str, bool]:
+    """Offline mode on or off: LLM calls are served from the response cache only."""
+    out = c.models.update(ModelSettingsUpdate(offline=req.enabled))
+    return {"enabled": out.offline}
