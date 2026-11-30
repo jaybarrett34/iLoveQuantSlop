@@ -8,11 +8,12 @@ is included because a decision is taken at its close. The test
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 
 import numpy as np
 from scipy.signal import lfilter
 
+from ilqs.core.models import Bar
 from ilqs.data.frame import BarFrame, FloatArray, IntArray
 from ilqs.data.sessions import (
     OPENING_RANGE_END_MIN,
@@ -277,3 +278,14 @@ class FeatureEngine:
         out["or_high"] = np.where(or_ready, or_hi[kk], np.nan)
         out["or_low"] = np.where(or_ready, or_lo[kk], np.nan)
         return out
+
+
+def latest_indicators(bars: Sequence[Bar]) -> dict[str, float]:
+    """Every finite feature at the last of ``bars`` (oldest first); empty for no bars.
+
+    Backward only like ``FeatureEngine``: the values use ``bars`` and nothing after.
+    This is the ``indicators`` function the ``get_indicators`` tool calls.
+    """
+    if not bars:
+        return {}
+    return FeatureEngine().compute(BarFrame.from_bars(bars)).at(len(bars) - 1)

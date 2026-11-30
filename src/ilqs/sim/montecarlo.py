@@ -9,12 +9,18 @@ Two generators of 1-minute sessions:
 - ``block_bootstrap``: chains randomly drawn 30-minute blocks of a real
   session's bars (their gaps, ranges and closes, relative to the open), which
   keeps the real intraday volatility clustering and bar shapes.
+
+Each simulated session is preceded by ``warmup_sessions`` synthetic RTH
+sessions from the same generator, ending at the session's open price, so
+indicators such as ``ema100`` and ``daily_sma20`` are warm at the open. The
+warm-up is history only: it is never traded and never streamed.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -29,16 +35,20 @@ from ilqs.core.models import (
     StrategySpec,
 )
 from ilqs.core.seeds import rng, stable_seed
-from ilqs.data.sessions import Session
+from ilqs.data.frame import BarFrame, datetime_to_ns
+from ilqs.data.sessions import NS_PER_MIN, Session
 
 if TYPE_CHECKING:
     from ilqs.sim.backtest import Backtester, BacktestRun
 
 FloatArray = npt.NDArray[np.float64]
 Generator = Literal["random_walk", "block_bootstrap"]
+OHLC = tuple[FloatArray, FloatArray, FloatArray, FloatArray]
 
 RTH_BARS = 390
 BLOCK_BARS = 30
+WARMUP_SESSIONS = 21
+"""``daily_sma20`` needs 20 prior RTH sessions; one more keeps ``prior_*`` levels warm."""
 DEFAULT_START = Session.rth_bounds(date(2025, 3, 14))[0]
 DEFAULT_PRICE = 20_000.0
 
@@ -51,22 +61,18 @@ def session_sigma(base: Sequence[Bar]) -> float:
     return float(np.std(np.diff(closes), ddof=1))
 
 
-def _to_bars(
-    o: FloatArray,
-    h: FloatArray,
-    lo: FloatArray,
-    c: FloatArray,
-    start: datetime,
-    spec: InstrumentSpec,
-) -> list[Bar]:
-    tick = spec.tick_size
+def _on_grid(o: FloatArray, h: FloatArray, lo: FloatArray, c: FloatArray, tick: float) -> OHLC:
+    """Tick-rounded OHLC with high and low widened to contain open and close."""
 
     def r(a: FloatArray) -> FloatArray:
         return np.round(np.round(a / tick) * tick, 10)
 
     o, c = r(o), r(c)
-    h = np.maximum(r(h), np.maximum(o, c))
-    lo = np.minimum(r(lo), np.minimum(o, c))
+    return o, np.maximum(r(h), np.maximum(o, c)), np.minimum(r(lo), np.minimum(o, c)), c
+
+
+def _to_bars(ohlc: OHLC, start: datetime, spec: InstrumentSpec) -> list[Bar]:
+    o, h, lo, c = _on_grid(*ohlc, spec.tick_size)
     return [
         Bar(
             ts=start + timedelta(minutes=i),
@@ -78,6 +84,42 @@ def _to_bars(
         )
         for i in range(len(o))
     ]
+
+
+def _walk_ohlc(
+    g: np.random.Generator,
+    sigma: float,
+    n: int,
+    start_price: float,
+    tick: float,
+    substeps: int = 60,
+) -> OHLC:
+    """Random-walk OHLC with ``substeps`` Gaussian steps per minute (60: one per second)."""
+    steps = g.normal(0.0, sigma / np.sqrt(substeps), size=(n, substeps))
+    path = start_price + np.cumsum(steps.ravel()).reshape(n, substeps)
+    path = np.round(path / tick) * tick
+    c = path[:, -1]
+    o = np.concatenate(([start_price], c[:-1]))
+    return o, path.max(axis=1), path.min(axis=1), c
+
+
+def _bootstrap_ohlc(
+    g: np.random.Generator, base: Sequence[Bar], n: int, block: int, start_price: float | None
+) -> OHLC:
+    if len(base) < block:
+        raise ValueError(f"block_bootstrap needs at least {block} base bars")
+    o = np.array([b.o for b in base])
+    h = np.array([b.h for b in base])
+    lo = np.array([b.l for b in base])
+    c = np.array([b.c for b in base])
+    gap = np.concatenate(([0.0], o[1:] - c[:-1]))
+    shape = np.stack([gap, h - o, o - lo, c - o], axis=1)
+    starts = g.integers(0, len(base) - block + 1, size=-(-n // block))
+    rows = np.concatenate([shape[s : s + block] for s in starts])[:n]
+    p0 = float(base[0].o) if start_price is None else start_price
+    close = p0 + np.cumsum(rows[:, 0] + rows[:, 3])
+    open_ = close - rows[:, 3]
+    return open_, open_ + rows[:, 1], open_ - rows[:, 2], close
 
 
 def random_walk(
@@ -108,13 +150,7 @@ def random_walk(
         if not base:
             raise ValueError("random_walk needs sigma or a base session")
         sigma = session_sigma(base)
-    seconds = 60
-    steps = g.normal(0.0, sigma / np.sqrt(seconds), size=(n, seconds))
-    path = start_price + np.cumsum(steps.ravel()).reshape(n, seconds)
-    path = np.round(path / spec.tick_size) * spec.tick_size
-    c = path[:, -1]
-    o = np.concatenate(([start_price], c[:-1]))
-    return _to_bars(o, path.max(axis=1), path.min(axis=1), c, start, spec)
+    return _to_bars(_walk_ohlc(g, sigma, n, start_price, spec.tick_size), start, spec)
 
 
 def block_bootstrap(
@@ -145,20 +181,33 @@ def block_bootstrap(
     Returns:
         ``n`` bars.
     """
-    if len(base) < block:
-        raise ValueError(f"block_bootstrap needs at least {block} base bars")
-    o = np.array([b.o for b in base])
-    h = np.array([b.h for b in base])
-    lo = np.array([b.l for b in base])
-    c = np.array([b.c for b in base])
-    gap = np.concatenate(([0.0], o[1:] - c[:-1]))
-    shape = np.stack([gap, h - o, o - lo, c - o], axis=1)
-    starts = g.integers(0, len(base) - block + 1, size=-(-n // block))
-    rows = np.concatenate([shape[s : s + block] for s in starts])[:n]
-    p0 = float(base[0].o) if start_price is None else start_price
-    close = p0 + np.cumsum(rows[:, 0] + rows[:, 3])
-    open_ = close - rows[:, 3]
-    return _to_bars(open_, open_ + rows[:, 1], open_ - rows[:, 2], close, start, spec)
+    return _to_bars(_bootstrap_ohlc(g, base, n, block, start_price), start, spec)
+
+
+def prior_weekdays(day: date, n: int) -> list[date]:
+    """The ``n`` weekdays before ``day``, oldest first."""
+    out: list[date] = []
+    d = day
+    while len(out) < n:
+        d -= timedelta(days=1)
+        if d.weekday() < 5:
+            out.append(d)
+    return out[::-1]
+
+
+@lru_cache(maxsize=16)
+def warmup_times_ns(start: datetime, sessions: int, n: int = RTH_BARS) -> npt.NDArray[np.int64]:
+    """Bar open times (ns, UTC) of ``sessions`` sessions of ``n`` bars on the weekdays
+    before ``start``'s trading day, each starting at the same time of day as ``start``."""
+    day = Session.trading_day(start)
+    offset = start - Session.rth_bounds(day)[0]
+    opens = np.array(
+        [datetime_to_ns(Session.rth_bounds(d)[0] + offset) for d in prior_weekdays(day, sessions)],
+        dtype=np.int64,
+    )
+    out = (opens[:, None] + np.arange(n, dtype=np.int64)[None, :] * NS_PER_MIN).ravel()
+    out.flags.writeable = False
+    return out
 
 
 class MonteCarlo:
@@ -175,6 +224,8 @@ class MonteCarlo:
         sigma: Points per minute for ``random_walk`` (wins over ``base``).
         n_bars: Bars per session.
         start: Open time of each session.
+        warmup_sessions: Synthetic RTH sessions of history before each
+            session; never traded or streamed.
 
     Report:
         Monte Carlo baseline (M4). Shows what a strategy earns when the market
@@ -192,6 +243,7 @@ class MonteCarlo:
         sigma: float | None = None,
         n_bars: int = RTH_BARS,
         start: datetime = DEFAULT_START,
+        warmup_sessions: int = WARMUP_SESSIONS,
     ) -> None:
         if generator == "block_bootstrap" and not base:
             raise ValueError("block_bootstrap needs a base session")
@@ -203,6 +255,7 @@ class MonteCarlo:
         self.sigma = sigma
         self.n_bars = n_bars
         self.start = start
+        self.warmup_sessions = max(0, warmup_sessions)
 
     def session(self, seed: int, r: int) -> list[Bar]:
         """Synthetic session ``r`` for ``seed``."""
@@ -215,20 +268,52 @@ class MonteCarlo:
             g, sigma=self.sigma, base=self.base, n=self.n_bars, start=self.start, start_price=price
         )
 
+    def warmup(self, seed: int, r: int, end_price: float) -> BarFrame:
+        """Synthetic history before session ``r``: whole sessions on the prior
+        weekdays, from the same generator, shifted so the last close is ``end_price``.
+
+        Built as arrays (no ``Bar`` objects): it feeds indicators only.
+        """
+        ts = warmup_times_ns(self.start, self.warmup_sessions, self.n_bars)
+        if len(ts) == 0:
+            return BarFrame.empty()
+        g = rng("montecarlo-warmup", seed, self.generator, r)
+        if self.generator == "block_bootstrap":
+            assert self.base is not None
+            raw = _bootstrap_ohlc(g, self.base, len(ts), BLOCK_BARS, None)
+        else:
+            sigma = self.sigma if self.sigma is not None else session_sigma(self.base or [])
+            # 12 steps a minute is enough for indicator history and 5x cheaper
+            raw = _walk_ohlc(g, sigma, len(ts), end_price, MNQ.tick_size, substeps=12)
+        shift = MNQ.round_to_tick(end_price - float(raw[3][-1]))
+        ro, rh, rl, rc = raw
+        o, h, lo, c = _on_grid(ro + shift, rh + shift, rl + shift, rc + shift, MNQ.tick_size)
+        return BarFrame(ts, o, h, lo, c, np.zeros(len(ts)))
+
+    def sample(self, seed: int, r: int) -> tuple[BarFrame, list[Bar]]:
+        """(warm-up history, session ``r``)."""
+        session = self.session(seed, r)
+        history = self.warmup(seed, r, session[0].o) if session else BarFrame.empty()
+        return history, session
+
     def run_all(self, spec: StrategySpec, runs: int = 100, seed: int = 0) -> list[BacktestRun]:
         """Every session's run; only run 0 records its event steps."""
         if runs < 1:
             raise ValueError("runs must be >= 1")
-        return [
-            self.backtester.run(
-                spec,
-                self.session(seed, r),
-                stable_seed("mc-intrabar", seed, r),
-                mode="monte_carlo",
-                record=r == 0,
+        out: list[BacktestRun] = []
+        for r in range(runs):
+            history, bars = self.sample(seed, r)
+            out.append(
+                self.backtester.run(
+                    spec,
+                    bars,
+                    stable_seed("mc-intrabar", seed, r),
+                    mode="monte_carlo",
+                    record=r == 0,
+                    history=history,
+                )
             )
-            for r in range(runs)
-        ]
+        return out
 
     def run(self, spec: StrategySpec, runs: int = 100, seed: int = 0) -> MonteCarloSummary:
         """Summary over ``runs`` sessions, with run 0 kept for display."""

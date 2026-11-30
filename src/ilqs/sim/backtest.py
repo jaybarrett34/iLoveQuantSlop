@@ -16,11 +16,12 @@ caller passes ``speed``.
 
 from __future__ import annotations
 
+import bisect
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import numpy as np
@@ -56,6 +57,10 @@ log = get_logger("sim.backtest")
 Mode = Literal["prior_data", "monte_carlo"]
 EventKind = Literal["start", "bar", "order_placed", "fill", "trade_closed", "summary", "error"]
 DEFAULT_DATE = date(2025, 3, 14)
+WARMUP_DAYS = 35
+"""Calendar days of history loaded before a prior-data replay. ``ema100`` on
+5-minute bars needs 100 bars and ``daily_sma20`` needs 20 prior RTH sessions;
+35 calendar days cover 20 sessions plus weekends and holidays."""
 
 
 class EntrySignalLike(Protocol):
@@ -80,6 +85,31 @@ class SignalSource(Protocol):
 
 
 EngineFactory = Callable[[StrategySpec], SignalSource]
+History = BarFrame | Sequence[Bar]
+
+
+def as_frame(history: History | None) -> BarFrame:
+    """Warm-up history as a ``BarFrame`` (empty for None)."""
+    if history is None:
+        return BarFrame.empty()
+    return history if isinstance(history, BarFrame) else BarFrame.from_bars(history)
+
+
+def concat_frames(a: BarFrame, b: BarFrame) -> BarFrame:
+    """``a`` followed by ``b`` (``a`` must end before ``b`` begins)."""
+    if len(a) == 0:
+        return b
+    if len(b) and a.ts[-1] >= b.ts[0]:
+        raise ValueError("warm-up history must end before the traded bars begin")
+    return BarFrame(
+        np.concatenate((a.ts, b.ts)),
+        np.concatenate((a.o, b.o)),
+        np.concatenate((a.h, b.h)),
+        np.concatenate((a.l, b.l)),
+        np.concatenate((a.c, b.c)),
+        np.concatenate((a.v, b.v)),
+        minutes=b.minutes,
+    )
 
 
 def default_engine_factory() -> EngineFactory:
@@ -119,11 +149,12 @@ def stats_from_trades(trades: Sequence[Trade], null_p_value: float | None = None
 
 @dataclass
 class BacktestRun:
-    """One run's result plus its recorded steps (empty when not recorded)."""
+    """One run's result, its recorded steps (empty when not recorded) and its warm-up bar count."""
 
     result: BacktestResult
     steps: list[tuple[EventKind, dict[str, Any]]] = field(default_factory=list)
     templates: list[BracketTemplate] = field(default_factory=list)
+    warmup: int = 0
 
 
 class _Recorder:
@@ -197,15 +228,21 @@ class Backtester:
         seed: int = 0,
         mode: Mode = "prior_data",
         record: bool = True,
+        history: History | None = None,
     ) -> BacktestRun:
         """Backtest ``spec`` on 1-minute ``bars``. Pure: same input, same output.
 
+        Signals are computed over ``history`` followed by ``bars`` so the
+        indicators are warm at the first traded bar. ``history`` is never
+        traded, never recorded and not counted in the result.
+
         Args:
             spec: Strategy.
-            bars: 1-minute bars in time order.
+            bars: 1-minute bars to trade, in time order.
             seed: Intrabar path seed.
             mode: Label stored on the result.
             record: Keep the per-bar steps for streaming.
+            history: Warm-up 1-minute bars that end before ``bars`` begin.
 
         Returns:
             The result, the recorded steps and the bracket templates of filled trades.
@@ -214,7 +251,8 @@ class Backtester:
             fill_model=FillModel(IntrabarPath(seed), self.instrument), flat_by=spec.exit.flat_by_ct
         )
         rec = _Recorder(record)
-        pending = self._signals_by_close(spec, bars)
+        warm = as_frame(history)
+        pending = self._signals_by_close(spec, bars, warm)
         entries: Counter[date] = Counter()
         orders: dict[str, BracketOrder] = {}
         templates: list[BracketTemplate] = []
@@ -256,20 +294,36 @@ class Backtester:
             equity=[0.0, *np.cumsum([t.pnl_usd for t in broker.trades]).tolist()],
             stats=stats_from_trades(broker.trades, p_value),
         )
-        return BacktestRun(result, rec.steps, templates)
+        return BacktestRun(result, rec.steps, templates, len(warm))
 
     def _signals_by_close(
-        self, spec: StrategySpec, bars: Sequence[Bar]
+        self, spec: StrategySpec, bars: Sequence[Bar], history: BarFrame
     ) -> dict[int, EntrySignalLike]:
-        """Signals keyed by the 1-minute index after which their bar is complete."""
+        """Signals keyed by the index into ``bars`` after which their bar is complete.
+
+        Signals whose bar completes inside ``history`` are dropped.
+        """
         if not bars:
             return {}
-        resampled = Resampler(spec.bar_minutes).resample(BarFrame.from_bars(bars))
-        decision_bars = resampled.frame.to_bars()
+        offset = len(history)
+        frame = concat_frames(history, BarFrame.from_bars(bars))
+        resampled = Resampler(spec.bar_minutes).resample(frame)
+        rf = resampled.frame
+        engine = self.engine_factory(spec)
+        by_frame = getattr(engine, "signals_frame", None)
+        # The engine reads the resampled bars with a one-minute nominal length
+        # (see SignalEngine); the frame path skips a round trip through Bar objects.
+        signals = (
+            by_frame(BarFrame(rf.ts, rf.o, rf.h, rf.l, rf.c, rf.v, minutes=1))
+            if callable(by_frame)
+            else engine.signals(rf.to_bars())
+        )
         out: dict[int, EntrySignalLike] = {}
-        for sig in self.engine_factory(spec).signals(decision_bars):
-            if 0 <= sig.index < len(decision_bars):
-                out.setdefault(int(resampled.last_index[sig.index]), sig)
+        for sig in signals:
+            if 0 <= sig.index < len(rf):
+                at = int(resampled.last_index[sig.index]) - offset
+                if at >= 0:
+                    out.setdefault(at, sig)
         return out
 
     def _order(
@@ -339,7 +393,7 @@ class Backtester:
         self, spec: StrategySpec, mode: str, seed: int, run_id: str, opts: dict[str, object]
     ) -> list[BacktestEvent]:
         """All events of a run, computed without sleeping."""
-        bars = self._input_bars(opts)
+        history, bars = self._input_bars(opts)
         if mode == "monte_carlo":
             from ilqs.sim.montecarlo import MonteCarlo
 
@@ -364,18 +418,31 @@ class Backtester:
             return [_error(run_id, ErrorCode.E_CONFIG, f"unknown mode {mode!r}")]
         if not bars:
             return [_error(run_id, ErrorCode.E_DATA_MISSING, "no bars for this run")]
-        run = self.run(spec, bars, seed)
-        return _wrap(run_id, mode, spec, seed, run, run.result.stats.model_dump(mode="json"))
+        run = self.run(spec, bars, seed, history=history)
+        day = Session.trading_day(bars[0].ts).isoformat()
+        return _wrap(run_id, mode, spec, seed, run, run.result.stats.model_dump(mode="json"), day)
 
-    def _input_bars(self, opts: dict[str, object]) -> list[Bar]:
+    def _input_bars(self, opts: dict[str, object]) -> tuple[list[Bar], list[Bar]]:
+        """(warm-up history, bars to trade).
+
+        ``bars`` given directly are traded as is, after ``history`` if given.
+        Otherwise the traded span is one RTH session (``date``) or ``start`` to
+        ``end`` sessions read from ``source``, with ``WARMUP_DAYS`` of history
+        before it.
+        """
         given = opts.get("bars")
         if isinstance(given, Sequence):
-            return [b for b in given if isinstance(b, Bar)]
+            past = opts.get("history")
+            history = list(past) if isinstance(past, Sequence) else []
+            return [b for b in history if isinstance(b, Bar)], [
+                b for b in given if isinstance(b, Bar)
+            ]
         if self.source is None:
-            return []
-        raw = opts.get("date")
-        day = date.fromisoformat(str(raw)) if raw else DEFAULT_DATE
-        return self.source.bars(*Session.rth_bounds(day))
+            return [], []
+        start, end = target_span(opts)
+        loaded = self.source.bars(start - timedelta(days=WARMUP_DAYS), end)
+        cut = bisect.bisect_left([b.ts for b in loaded], start)
+        return loaded[:cut], loaded[cut:]
 
     def _paced(self, events: list[BacktestEvent], speed: float) -> Iterator[BacktestEvent]:
         n = max(1, sum(e.kind == "bar" for e in events))
@@ -386,14 +453,46 @@ class Backtester:
                 self.sleep(delay)
 
 
+def _as_date(raw: object) -> date | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    return date.fromisoformat(str(raw))
+
+
+def target_span(opts: dict[str, object]) -> tuple[datetime, datetime]:
+    """UTC ``[start, end)`` of the sessions a prior-data replay trades.
+
+    ``date`` gives one RTH session; ``start``/``end`` give the RTH open of the
+    first and the RTH close of the last session; nothing gives ``DEFAULT_DATE``.
+    """
+    day = _as_date(opts.get("date"))
+    first = _as_date(opts.get("start")) or day
+    last = _as_date(opts.get("end")) or first
+    first = first or last or DEFAULT_DATE
+    last = last or first
+    return Session.rth_bounds(first)[0], Session.rth_bounds(last)[1]
+
+
 def _wrap(
-    run_id: str, mode: str, spec: StrategySpec, seed: int, run: BacktestRun, summary: dict[str, Any]
+    run_id: str,
+    mode: str,
+    spec: StrategySpec,
+    seed: int,
+    run: BacktestRun,
+    summary: dict[str, Any],
+    day: str | None = None,
 ) -> list[BacktestEvent]:
     start = {
         "mode": mode,
         "strategy": spec.name,
         "bars_total": run.result.bars,
+        "warmup_bars": run.warmup,
         "seed": seed,
+        "date": day,
         "simulated_fills": True,
     }
     kinds: list[tuple[EventKind, dict[str, Any]]] = [

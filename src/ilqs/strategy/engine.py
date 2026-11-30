@@ -158,7 +158,10 @@ class SignalEngine:
 
     def signals(self, bars: Sequence[Bar]) -> list[EntrySignal]:
         """Entry signals over ``bars`` (oldest first)."""
-        frame = BarFrame.from_bars(bars)
+        return self.signals_frame(BarFrame.from_bars(bars))
+
+    def signals_frame(self, frame: BarFrame) -> list[EntrySignal]:
+        """Entry signals over a bar frame (same rules as ``signals``, no ``Bar`` objects)."""
         if len(frame) == 0:
             return []
         env = self.environment(frame)
