@@ -7,7 +7,8 @@ Rules (PRD 4.2):
   through a resting order (which is never worse than the limit).
 - A stop triggers when the path reaches it and fills at the trigger, or at the
   open when the bar gaps through it (which is worse), rounded to the tick
-  against the trader.
+  against the trader. A stop that goes live mid-bar with price already through
+  it (a protective leg after a gapped entry) fills at that second's price.
 - When a stop and a target of the same bracket would both fill inside one bar,
   the one the path reaches first wins; on the same second the stop wins.
 - Round-turn cost comes from ``InstrumentSpec.cost_ticks_round_turn``.
@@ -112,8 +113,8 @@ class FillModel:
         if k is None:
             return None
         px = trigger
-        if k == 0 and start == 0:
-            px = max(trigger, bar.o) if side is Side.BUY else min(trigger, bar.o)
+        if k == 0:  # already through when it goes live: the open, or the price at ``start``
+            px = max(trigger, path[0]) if side is Side.BUY else min(trigger, path[0])
         return Touch(start + k, self.adverse_tick(px, side))
 
     # ── brackets ────────────────────────────────────────────────────────────
