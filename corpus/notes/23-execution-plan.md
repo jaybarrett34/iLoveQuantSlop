@@ -5,7 +5,7 @@
 The API returns exactly one account:
 
 ```
-id=90000001  25KTC-SKU-LAB-V2-DLL-669334-11677014
+id=90000001  <ACCOUNT_NAME>
 balance=$<REDACTED>  canTrade=True  simulated=True
 ```
 

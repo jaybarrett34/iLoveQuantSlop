@@ -914,11 +914,11 @@ SKU for days. Checked properly this tick.
 Every field `/api/Account/search` returns for this account:
 
 ```
-balance      49023.84
+balance      <REDACTED>
 canTrade     True
 id           ACCOUNT_C
 isVisible    True
-name         50KTC-SKU-V2-DLL-669334-91069871
+name         <ACCOUNT_NAME>
 simulated    True
 ```
 
