@@ -117,6 +117,7 @@ export const test = base.extend<Fixtures>({
         ILQS_BACKEND_CMD: backend.command,
         ILQS_BACKEND_CWD: REPO,
         ILQS_USER_DATA: userData,
+        ILQS_E2E: "1",
       },
     });
     await use(app);

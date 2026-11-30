@@ -35,6 +35,8 @@ function createWindow(): BrowserWindow {
     minHeight: 640,
     backgroundColor: "#121314",
     title: "iLoveQuantSlop",
+    // Layout tests size the window to 1920x1080 even on smaller laptop screens (macOS clamps otherwise).
+    enableLargerThanScreen: process.env.ILQS_E2E === "1",
     show: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
