@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-electron
+test-results
+playwright-report
+package-lock.json
+src/styles/industry-light.reference.css

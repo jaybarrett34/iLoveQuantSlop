@@ -1,0 +1,53 @@
+{
+  "name": "smoke",
+  "run_id": "mock-smoke",
+  "generated_at": "2026-11-30T12:00:00Z",
+  "provider": "fake",
+  "model": "fake-1",
+  "alpha": 0.05,
+  "n_windows": 200,
+  "title": "Smoke run",
+  "caption": "Fake provider, for checking the pipeline only.",
+  "tests": [
+    {
+      "name": "net_skill",
+      "title": "Net skill against a coin",
+      "question": "Does the call beat a coin flip after costs?",
+      "headline": "Hit rate 51.0% (n=200), not better than a coin",
+      "status": "ok",
+      "n": 200,
+      "estimate": 0.51,
+      "ci": [0.44, 0.58],
+      "p_value": 0.39,
+      "p_holm": 0.97,
+      "caption": "On 200 directional calls the hit rate was 51.0%. A coin would land inside this interval, so there is no evidence of skill.",
+      "metrics": [
+        {
+          "label": "Hit rate",
+          "value": 51,
+          "unit": "%",
+          "ci": [44.1, 57.9],
+          "n": 200
+        }
+      ],
+      "chart": null,
+      "charts": []
+    },
+    {
+      "name": "calibration",
+      "title": "Calibration",
+      "question": "When the model says 70%, is it right 70% of the time?",
+      "headline": "Pending",
+      "status": "pending",
+      "n": 0,
+      "estimate": null,
+      "ci": null,
+      "p_value": null,
+      "p_holm": null,
+      "caption": "Not run in this configuration.",
+      "metrics": [],
+      "chart": null,
+      "charts": []
+    }
+  ]
+}
