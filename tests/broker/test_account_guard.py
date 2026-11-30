@@ -18,6 +18,7 @@ GUARD = AccountGuard()
         ("50KTC-V2-12345-678", AccountKind.COMBINE),
         ("EXPRESS-V2-12345", AccountKind.XFA),
         ("LFA-EXPRESS-1", AccountKind.LIVE_FUNDED),
+        ("LIVEFUNDED-EXPRESS-2", AccountKind.LIVE_FUNDED),
         ("my account", AccountKind.LIVE_FUNDED),
     ],
 )
@@ -40,6 +41,12 @@ def test_account_info_reads_a_gateway_row():
         50_000.0,
         True,
     )
+
+
+def test_row_without_can_trade_cannot_trade():
+    info = GUARD.account_info({"id": 3, "name": "PRAC-3", "simulated": True})
+    assert info.kind is AccountKind.PRACTICE
+    assert info.can_trade is False
 
 
 def test_string_simulated_flag_fails_closed():

@@ -173,6 +173,57 @@ export async function chartBars(page: Page, label: string): Promise<number> {
   return Number((await page.getByRole("img", { name: label }).getAttribute("data-bars")) ?? "0");
 }
 
+/**
+ * Count, from now on, the take-profit and stop-loss boxes actually painted on the canvases
+ * inside the chart labelled `label`. data-zones only says how many zones the chart holds;
+ * this proves the zones primitive drew them. Read the counts with `paintedZones`.
+ */
+export async function watchZonePaint(page: Page, label: string): Promise<void> {
+  await page.evaluate((chartLabel) => {
+    const norm = (css: string): string => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) return css;
+      ctx.fillStyle = css;
+      return String(ctx.fillStyle);
+    };
+    const root = getComputedStyle(document.documentElement);
+    const tp = norm(root.getPropertyValue("--color-tp-zone").trim());
+    const sl = norm(root.getPropertyValue("--color-sl-zone").trim());
+    const w = window as unknown as { __zonePaint: { tp: number; sl: number } };
+    w.__zonePaint = { tp: 0, sl: 0 };
+    const proto = CanvasRenderingContext2D.prototype;
+    const fillRect = proto.fillRect;
+    proto.fillRect = function (x: number, y: number, width: number, height: number) {
+      const host = this.canvas.closest(`[aria-label="${chartLabel}"]`);
+      if (host && width >= 1 && height >= 1) {
+        if (this.fillStyle === tp) w.__zonePaint.tp += 1;
+        if (this.fillStyle === sl) w.__zonePaint.sl += 1;
+      }
+      fillRect.call(this, x, y, width, height);
+    };
+  }, label);
+}
+
+export function paintedZones(page: Page): Promise<{ tp: number; sl: number }> {
+  return page.evaluate(
+    () => (window as unknown as { __zonePaint: { tp: number; sl: number } }).__zonePaint,
+  );
+}
+
+/**
+ * Tag the DOM node behind `locator` with a JS property. Unlike an attribute, a property
+ * does not survive cloning or re-creation, so `hasMark` is true only for the same node.
+ */
+export async function markNode(locator: Locator, token: string): Promise<void> {
+  await locator.evaluate((el, t) => {
+    (el as unknown as { __mark?: string }).__mark = t;
+  }, token);
+}
+
+export async function hasMark(locator: Locator, token: string): Promise<boolean> {
+  return locator.evaluate((el, t) => (el as unknown as { __mark?: string }).__mark === t, token);
+}
+
 export async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 }

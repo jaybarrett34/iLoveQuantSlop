@@ -1,10 +1,25 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import { assistant, chartBars, expect, liveOrders, send, shot, tab, test } from "./fixtures";
+import type { Backend } from "./fixtures";
+import {
+  assistant,
+  chartBars,
+  expect,
+  hasMark,
+  liveOrders,
+  markNode,
+  paintedZones,
+  send,
+  shot,
+  tab,
+  test,
+  watchZonePaint,
+} from "./fixtures";
 
 interface DeskState {
-  working: { client_id: string; side: string; price: number }[];
+  working: { client_id: string; side: string; price: number; source: string }[];
+  position_qty: number;
 }
 
 /** Minimal CSV reader for label files (cells here hold no commas or quotes). */
@@ -14,12 +29,20 @@ function readCsv(text: string): Record<string, string>[] {
   return lines.map((l) => Object.fromEntries(l.split(",").map((v, i) => [cols[i] ?? "", v])));
 }
 
-async function draftAndApprove(page: Page): Promise<void> {
+/** Draft a buy ticket from the chat and approve it; the broker gains exactly one order. */
+async function draftAndApprove(page: Page, backend: Backend): Promise<void> {
+  const tickets = assistant(page).getByRole("article", { name: "Order ticket" });
+  const n = await tickets.count();
   await send(page, "buy one at the market low");
-  const ticket = assistant(page).getByRole("article", { name: "Order ticket" }).last();
+  // Wait for this draft's card, not an earlier one.
+  await expect(tickets).toHaveCount(n + 1);
+  const ticket = tickets.nth(n);
   await expect(ticket).toBeVisible();
+  // Drafting alone must not send: the order count moves only on Approve.
+  const before = (await backend.get<DeskState>("/state")).working.length;
   await ticket.getByRole("button", { name: "Approve limit" }).click();
   await expect(ticket.getByRole("status")).toContainText("Working at broker");
+  expect((await backend.get<DeskState>("/state")).working).toHaveLength(before + 1);
 }
 
 async function waitForBacktest(page: Page): Promise<void> {
@@ -29,12 +52,14 @@ async function waitForBacktest(page: Page): Promise<void> {
 }
 
 test("Approve limit on a ticket reaches the paper broker", async ({ page, backend }) => {
-  await draftAndApprove(page);
+  await draftAndApprove(page, backend);
   const working = liveOrders(page).getByLabel("Working");
   await expect(working).toContainText("Buy 1 @");
   const state = await backend.get<DeskState>("/state");
   expect(state.working).toHaveLength(1);
   expect(state.working[0]?.side).toBe("buy");
+  // Sent by the human click, not released by auto-approve at draft time.
+  expect(state.working[0]?.source).toBe("ai_approved");
   await shot(page, "flow-approve");
 });
 
@@ -46,18 +71,24 @@ test("Reject leaves the broker untouched", async ({ page, backend }) => {
   expect((await backend.get<DeskState>("/state")).working).toHaveLength(0);
 });
 
-test("switching tabs keeps the chart and the working orders", async ({ page }) => {
+test("switching tabs keeps the chart and the working orders", async ({ page, backend }) => {
   await expect.poll(() => chartBars(page, "Live chart")).toBeGreaterThan(100);
-  await draftAndApprove(page);
-  const before = await chartBars(page, "Live chart");
+  await draftAndApprove(page, backend);
   const host = page.getByRole("img", { name: "Live chart" });
-  await host.evaluate((el) => el.setAttribute("data-probe", "same-node"));
+  // The chart draws on canvases it creates; there is no role for a canvas.
+  const canvas = host.locator("canvas").first();
+  await markNode(host, "same-chart");
+  await markNode(canvas, "same-chart");
+  const before = await chartBars(page, "Live chart");
   for (const name of ["Strategies", "Results", "Labels", "Journal", "Desk"]) {
     await tab(page, name).click();
+    await expect(tab(page, name)).toHaveAttribute("aria-selected", "true");
     await expect(liveOrders(page).getByLabel("Working")).toContainText("Buy 1 @");
   }
-  await expect(host).toHaveAttribute("data-probe", "same-node");
-  expect(await chartBars(page, "Live chart")).toBeGreaterThanOrEqual(before);
+  // Same host and canvas nodes (a remount or clone loses the JS property), still live.
+  expect(await hasMark(host, "same-chart")).toBe(true);
+  expect(await hasMark(canvas, "same-chart")).toBe(true);
+  await expect.poll(() => chartBars(page, "Live chart")).toBeGreaterThan(before);
   await tab(page, "Journal").click();
   await expect(page.getByRole("list", { name: "Journal entries" })).toContainText(
     "Approved Buy 1 limit",
@@ -70,6 +101,7 @@ test("replay animates to completion and draws trade boxes", async ({ page }) => 
   await expect(page.getByRole("textbox", { name: "Strategy YAML" })).toHaveValue(
     /name: vwap_trend/,
   );
+  await watchZonePaint(page, "Backtest chart");
   const started = Date.now();
   await page.getByRole("button", { name: "Run backtest" }).click();
   await expect(tab(page, "Desk")).toHaveAttribute("aria-selected", "true");
@@ -80,6 +112,9 @@ test("replay animates to completion and draws trade boxes", async ({ page }) => 
   // Paced by the backend to about 10 seconds: it must not arrive all at once.
   expect(Date.now() - started).toBeGreaterThan(5_000);
   expect(Number(await chart.getAttribute("data-zones"))).toBeGreaterThan(0);
+  // The boxes were painted, not just stored: green target and red stop rectangles.
+  await expect.poll(async () => (await paintedZones(page)).tp).toBeGreaterThan(0);
+  expect((await paintedZones(page)).sl).toBeGreaterThan(0);
   await expect(assistant(page).getByRole("article", { name: "Backtest summary" })).toBeVisible();
   const fills = assistant(page).getByRole("list", { name: "Fills" }).last();
   await expect(fills.getByRole("listitem").first()).toHaveText(/\d\d:\d\d:\d\d/);
@@ -165,7 +200,7 @@ test("a label save writes one row", async ({ page, backend }) => {
     note: "clear review",
     rater: "osamah",
   });
-  expect(rows[0]?.review_id ?? rows[0]?.trade_id ?? rows[0]?.id).toBe("r001");
+  expect(rows[0]?.review_id).toBe("r001");
   await shot(page, "flow-labels");
 });
 
@@ -176,14 +211,17 @@ test("a research question saves with its ticked notes", async ({ page, backend }
     .getByRole("textbox", { name: "Question", exact: true })
     .fill("What did the notes find about the 15 minute lean?");
   const notes = page.getByRole("group", { name: "Relevant notes" });
-  await notes.getByRole("checkbox").first().check();
+  const first = notes.getByRole("checkbox").first();
+  const ticked = await first.getAttribute("value");
+  await first.check();
   await page.getByRole("button", { name: "Save question" }).click();
   await expect(page.getByRole("status", { name: "Question progress" })).toContainText("1 of 20");
   const file = path.join(backend.dataDir, "labels", "rag_questions.csv");
   const rows = readCsv(fs.readFileSync(file, "utf8"));
   expect(rows).toHaveLength(1);
-  expect(rows[0]?.question_id ?? rows[0]?.id).toBe("q001");
-  expect(rows[0]?.relevant_note_ids ?? rows[0]?.relevant_notes).toMatch(/^[a-z0-9-]+/);
+  expect(rows[0]?.question_id).toBe("q001");
+  expect(ticked).toMatch(/^[a-z0-9-]+$/);
+  expect(rows[0]?.relevant_note_ids).toBe(ticked);
 });
 
 test("Results shows a panel per test with its caption", async ({ page }) => {
@@ -211,9 +249,21 @@ test("+ Add model registers an OpenAI-compatible endpoint", async ({ page, backe
   );
 });
 
-test("Cancel all and Flatten clear the working orders", async ({ page, backend }) => {
-  await draftAndApprove(page);
+test("Cancel all clears the working orders", async ({ page, backend }) => {
+  await draftAndApprove(page, backend);
   await liveOrders(page).getByRole("button", { name: "Cancel all" }).click();
   await expect(liveOrders(page).getByLabel("Working")).toHaveText("None");
   expect((await backend.get<DeskState>("/state")).working).toHaveLength(0);
+});
+
+test("Flatten cancels the working orders and leaves the desk flat", async ({ page, backend }) => {
+  await draftAndApprove(page, backend);
+  await liveOrders(page).getByRole("button", { name: "Flatten" }).click();
+  await expect(liveOrders(page).getByLabel("Working")).toHaveText("None");
+  await expect(liveOrders(page).getByLabel("Position")).toHaveText("Flat");
+  const state = await backend.get<DeskState>("/state");
+  expect(state.working).toHaveLength(0);
+  expect(state.position_qty).toBe(0);
+  await tab(page, "Journal").click();
+  await expect(page.getByRole("list", { name: "Journal entries" })).toContainText("Flattened");
 });

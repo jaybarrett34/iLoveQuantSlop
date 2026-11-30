@@ -23,12 +23,6 @@ def stream(client, run_id: str) -> list[dict]:
                 return out
 
 
-def test_health_ok(make_client):
-    res = make_client().get("/health")
-    assert res.status_code == 200
-    assert res.json()["status"] == "ok"
-
-
 def test_chat_turn_runs_a_tool_and_its_run_streams(make_client, settings):
     client = make_client([REPLAY_CALL, FINAL])
     turn = client.post(

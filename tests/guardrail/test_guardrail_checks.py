@@ -8,9 +8,9 @@ from hypothesis import given
 from hypothesis import settings as hsettings
 from hypothesis import strategies as st
 
-from ilqs.core.models import AccountKind, Side
+from ilqs.core.models import AccountKind, BracketOrder, OrderType, Side
 from ilqs.core.settings import Settings
-from ilqs.guardrail.checks import Guardrail, MinutesToFlatCheck, risk_usd
+from ilqs.guardrail.checks import Guardrail, GuardState, MinutesToFlatCheck, risk_usd
 
 GUARD = Guardrail.from_settings(Settings(max_position=2, daily_loss_limit_usd=2000.0))
 
@@ -83,10 +83,74 @@ def test_live_venue_with_switch_on_passes(make_ticket, make_state):
     assert GUARD.check(make_ticket(), make_state(paper=False, allow_execution=True)).passed
 
 
-def test_guard_state_defaults_to_a_live_venue(make_state):
-    from ilqs.guardrail.checks import GuardState
-
+def test_guard_state_defaults_to_a_live_venue():
     assert GuardState(now=datetime(2025, 3, 14, 15, 0, tzinfo=UTC)).paper is False
+
+
+def test_position_exactly_at_max_is_allowed(make_ticket, make_state):
+    assert GUARD.check(make_ticket(qty=1), make_state(position_qty=1)).passed
+
+
+def test_stop_out_exactly_filling_the_loss_room_is_allowed(make_ticket, make_state):
+    # hand-worked risk of the baseline ticket: 10 pts * $2 + $1.385 = $21.385, the whole limit
+    tight = Guardrail.from_settings(Settings(max_position=2, daily_loss_limit_usd=21.385))
+    assert tight.check(make_ticket(), make_state()).passed
+
+
+def test_market_ticket_is_refused_as_unknown_risk(make_state):
+    market = BracketOrder(
+        client_id="m-1",
+        side=Side.BUY,
+        qty=1,
+        type=OrderType.MARKET,
+        stop_loss=19_989.0,
+        take_profit=20_019.0,
+    )
+    assert risk_usd(market) == float("inf")
+    assert {"daily_loss_room", "bracket_sanity", "limit_near_last"} <= failed(
+        GUARD.check(market, make_state())
+    )
+
+
+def test_stop_entry_ticket_is_refused(make_ticket, make_state):
+    stop_entry = make_ticket(type=OrderType.STOP)
+    assert failed(GUARD.check(stop_entry, make_state())) == {"bracket_sanity"}
+
+
+def test_limit_exactly_half_an_atr_from_last_is_allowed(make_ticket, make_state):
+    edge = make_ticket(price=19_996.0, stop_loss=19_986.0, take_profit=20_016.0)  # 4 pts = 0.5 ATR
+    assert GUARD.check(edge, make_state()).passed
+
+
+def test_zero_atr_blocks_even_a_limit_at_the_last_price(make_ticket, make_state):
+    at_last = make_ticket(price=20_000.0, stop_loss=19_990.0, take_profit=20_020.0)
+    assert failed(GUARD.check(at_last, make_state(atr=0.0))) == {"limit_near_last"}
+
+
+def test_off_tick_target_is_blocked(make_ticket, make_state):
+    odd = make_ticket(take_profit=20_019.1)
+    assert failed(GUARD.check(odd, make_state())) == {"bracket_sanity"}
+
+
+def test_stop_exactly_four_ticks_is_allowed(make_ticket, make_state):
+    assert GUARD.check(make_ticket(stop_loss=19_998.0), make_state()).passed  # 1 pt = 4 ticks
+
+
+def test_stop_wider_than_200_ticks_is_blocked(make_ticket, make_state):
+    at_max = make_ticket(stop_loss=19_949.0)  # 50 pts = 200 ticks
+    past_max = make_ticket(stop_loss=19_948.75)  # 201 ticks
+    assert GUARD.check(at_max, make_state()).passed
+    assert failed(GUARD.check(past_max, make_state())) == {"bracket_sanity"}
+
+
+def test_standard_checks_take_their_limits_from_settings(make_ticket, make_state):
+    one_lot = Guardrail.from_settings(Settings(max_position=1))
+    assert failed(one_lot.check(make_ticket(), make_state(position_qty=1))) == {"max_position"}
+    small_room = Guardrail.from_settings(Settings(max_position=2, daily_loss_limit_usd=20.0))
+    assert failed(small_room.check(make_ticket(), make_state())) == {"daily_loss_room"}
+    early_flat = Guardrail.from_settings(Settings(max_position=2, flat_by_ct="10:03"))
+    # baseline time is 10:00 CT, 3 minutes before a 10:03 flat
+    assert failed(early_flat.check(make_ticket(), make_state())) == {"minutes_to_flat"}
 
 
 # ── flat time ────────────────────────────────────────────────────────────────
@@ -113,6 +177,29 @@ def test_sunday_evening_counts_to_monday_flat():
     # Sunday 18:00 CT -> Monday 15:08 CT is 21h08m
     mins = check.minutes_to_flat(datetime(2025, 3, 16, 23, 0, tzinfo=UTC))
     assert mins == 21 * 60 + 8
+
+
+def test_exactly_five_minutes_before_flat_is_allowed(make_ticket, make_state):
+    at_edge = make_state(now=datetime(2025, 3, 14, 20, 3, tzinfo=UTC))  # 15:03 CT
+    assert GUARD.check(make_ticket(), at_edge).passed
+
+
+def test_daily_gap_between_flat_and_reopen_is_closed():
+    check = MinutesToFlatCheck("15:08")
+    # Wednesday 2025-03-12 16:00 CT (21:00 UTC): between the 15:08 flat and the 17:00 reopen
+    assert check.minutes_to_flat(datetime(2025, 3, 12, 21, 0, tzinfo=UTC)) is None
+
+
+def test_friday_evening_is_closed():
+    check = MinutesToFlatCheck("15:08")
+    # Friday 2025-03-14 18:00 CT (23:00 UTC): after the 17:00 time a weekday would reopen
+    assert check.minutes_to_flat(datetime(2025, 3, 14, 23, 0, tzinfo=UTC)) is None
+
+
+def test_sunday_before_the_reopen_is_closed():
+    check = MinutesToFlatCheck("15:08")
+    # Sunday 2025-03-16 10:00 CT (15:00 UTC): before the flat time, so only the Sunday rule shuts it
+    assert check.minutes_to_flat(datetime(2025, 3, 16, 15, 0, tzinfo=UTC)) is None
 
 
 # ── properties ───────────────────────────────────────────────────────────────

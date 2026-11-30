@@ -55,6 +55,30 @@ def test_daily_cap_resets_on_the_next_ct_day(make_account):
     assert p.decide(PASS, 0.9, make_account(), NOW + timedelta(days=1)).approve
 
 
+def test_missing_account_blocks(make_account):
+    d = policy().decide(PASS, 0.9, None, NOW)
+    assert not d.approve
+    assert any("account" in r for r in d.reasons)
+
+
+def test_daily_cap_counts_by_ct_day_across_utc_midnight(make_account):
+    p = policy(cap=2)
+    p.record(NOW)  # 10:00 CT on the 14th
+    late = datetime(2025, 3, 15, 4, 30, tzinfo=UTC)  # 23:30 CT, still the 14th in CT
+    p.record(late)
+    assert p.approved_today(late) == 2
+    assert not p.decide(PASS, 0.9, make_account(), late).approve
+
+
+def test_first_release_on_a_new_ct_day_starts_the_count_at_one():
+    p = policy(cap=3)
+    p.record(NOW)
+    p.record(NOW)
+    next_day = NOW + timedelta(days=1)
+    p.record(next_day)
+    assert p.approved_today(next_day) == 1
+
+
 @hsettings(max_examples=200, deadline=None)
 @given(
     enabled=st.booleans(),

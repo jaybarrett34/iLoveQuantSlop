@@ -70,3 +70,20 @@ export function findOverflows(page: Page): Promise<Overflow[]> {
     return out;
   });
 }
+
+/** data-panel names of the panels currently rendered (so an empty overflow list is not vacuous). */
+export function visiblePanels(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-panel]")]
+      .filter((p) => p.getClientRects().length > 0 && p.getBoundingClientRect().width > 0)
+      .map((p) => p.dataset.panel ?? ""),
+  );
+}
+
+/** How far the document scrolls past the window, [x, y]; a fixed shell must not scroll. */
+export function pageScroll(page: Page): Promise<[number, number]> {
+  return page.evaluate(() => {
+    const d = document.documentElement;
+    return [d.scrollWidth - window.innerWidth, d.scrollHeight - window.innerHeight];
+  });
+}
