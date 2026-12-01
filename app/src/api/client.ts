@@ -13,11 +13,16 @@ import type {
   BacktestStep,
   BarsResponse,
   CancelAllResponse,
+  ChatProgress,
   ChatReply,
   ChatRequest,
+  ChatSocketError,
+  ConnectionsResponse,
   DeskState,
   DraftRequest,
   FlattenResponse,
+  GenerateReviewsRequest,
+  GenerateReviewsResult,
   HealthResponse,
   LabelCell,
   LabelExportResult,
@@ -31,6 +36,9 @@ import type {
   NoteRef,
   OfflineState,
   ResultJson,
+  SpeakResult,
+  TranscribeResult,
+  VoiceStatus,
   ResultsList,
   ReviewQueue,
   ReviewToScore,
@@ -90,6 +98,80 @@ export class ApiClient {
     return this.http.post<ChatReply>("/chat", req, { timeoutMs: 180_000 });
   }
 
+  /**
+   * One turn over WS /ws/chat: progress events (thinking, tool start/done) arrive while the
+   * turn runs, then the reply. The reply text itself is not token-streamed (the Claude CLI
+   * returns it whole); the chat panel reveals it progressively. Falls back to POST /chat
+   * when the socket cannot open (older backends, the mock server).
+   */
+  chatStream(req: ChatRequest, onProgress: (p: ChatProgress) => void): Promise<ChatReply> {
+    type Msg = ChatProgress | ChatSocketError | ({ type: "reply" } & ChatReply);
+    return new Promise((resolve, reject) => {
+      let opened = false;
+      let settled = false;
+      const ws = new WebSocket(this.http.wsUrl("/ws/chat"));
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        ws.close();
+        fn();
+      };
+      const timer = setTimeout(
+        () => done(() => reject(new Error("the assistant timed out"))),
+        240_000,
+      );
+      ws.onopen = () => {
+        opened = true;
+        ws.send(JSON.stringify(req));
+      };
+      ws.onmessage = (ev) => {
+        let m: Msg;
+        try {
+          m = JSON.parse(String(ev.data)) as Msg;
+        } catch {
+          return;
+        }
+        if (m.type === "progress") onProgress(m);
+        else if (m.type === "error")
+          done(() => reject(new Error(`${m.message} (${m.error_code})`)));
+        else if (m.type === "reply") done(() => resolve(m));
+      };
+      ws.onclose = () => {
+        if (settled) return;
+        if (!opened) done(() => this.chat(req).then(resolve, reject));
+        else done(() => reject(new Error("the connection closed mid-turn")));
+      };
+    });
+  }
+
+  // ── voice (Gemini STT/TTS on the server; keys never reach the app) ────────
+  voiceStatus(): Promise<VoiceStatus> {
+    return this.http.get<VoiceStatus>("/voice/status");
+  }
+  transcribe(audio_b64: string, mime: string): Promise<TranscribeResult> {
+    return this.http.post<TranscribeResult>(
+      "/voice/transcribe",
+      { audio_b64, mime },
+      { timeoutMs: 60_000 },
+    );
+  }
+  speak(text: string, voice?: string): Promise<SpeakResult> {
+    return this.http.post<SpeakResult>(
+      "/voice/speak",
+      { text, voice: voice ?? null },
+      { timeoutMs: 60_000 },
+    );
+  }
+
+  // ── connections ───────────────────────────────────────────────────────────
+  connections(): Promise<ConnectionsResponse> {
+    return this.http.get<ConnectionsResponse>("/connections");
+  }
+  disconnectProjectX(): Promise<ConnectionsResponse> {
+    return this.http.post<ConnectionsResponse>("/connections/projectx/disconnect");
+  }
+
   // ── backtests ─────────────────────────────────────────────────────────────
   startBacktest(req: BacktestRequest): Promise<BacktestStarted> {
     return this.http.post<BacktestStarted>("/backtest", req);
@@ -131,6 +213,10 @@ export class ApiClient {
   /** labels/reviews_to_score.jsonl, in queue order. */
   async reviewQueue(): Promise<ReviewToScore[]> {
     return (await this.http.get<ReviewQueue>("/reviews/queue")).items;
+  }
+  /** Replay a strategy and queue its trades' reviews (template stub or a model) to rate. */
+  generateReviews(req: GenerateReviewsRequest): Promise<GenerateReviewsResult> {
+    return this.http.post<GenerateReviewsResult>("/reviews/generate", req, { timeoutMs: 600_000 });
   }
   /** corpus/notes ids and titles. */
   async notes(): Promise<NoteRef[]> {

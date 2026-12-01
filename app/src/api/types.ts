@@ -381,12 +381,21 @@ export interface ChatMessage {
   content: string;
 }
 
+export interface ChartContext {
+  timeframe?: "1m" | "5m";
+  emas?: number[];
+}
+
+export type ChatScope = "desk" | "strategies" | "results" | "journal";
+
 export interface ChatRequest {
   text: string;
   model?: string | null;
   history?: ChatMessage[];
   strategy?: string | null;
   view?: "live" | "backtest" | null;
+  scope?: ChatScope;
+  chart?: ChartContext | null;
 }
 
 export interface ToolCallRecord {
@@ -454,6 +463,15 @@ export interface ChatSocketError {
   type: "error";
   error_code: string;
   message: string;
+}
+
+/** Per-step progress on /ws/chat before the reply. The reply text itself arrives whole. */
+export interface ChatProgress {
+  type: "progress";
+  stage: "thinking" | "tool_start" | "tool_done";
+  name: string | null;
+  ok: boolean | null;
+  step: number;
 }
 
 // ── models and settings ─────────────────────────────────────────────────────
@@ -534,6 +552,41 @@ export interface ReviewQueue {
   items: ReviewToScore[];
 }
 
+export interface GenerateReviewsRequest {
+  count?: number;
+  strategy?: string;
+  model?: string | null;
+  stub?: boolean;
+  seed?: number | null;
+}
+
+export interface GenerateReviewsResult {
+  added: number;
+  total: number;
+  produced_by: string;
+}
+
+// ── connections ─────────────────────────────────────────────────────────────
+
+export interface ProjectXStatus {
+  configured: boolean;
+  user: string | null;
+  account: string | null;
+  source: string | null;
+  execution_enabled: boolean;
+  live_feed: boolean;
+}
+
+export interface ClaudeStatus {
+  installed: boolean;
+  binary: string | null;
+}
+
+export interface ConnectionsResponse {
+  projectx: ProjectXStatus;
+  claude: ClaudeStatus;
+}
+
 export interface RubricDimension {
   key: ScoreKey;
   title: string;
@@ -580,4 +633,33 @@ export interface LabelSaveResult {
 export interface LabelExportResult {
   ok: boolean;
   path: string;
+}
+
+// ── voice ───────────────────────────────────────────────────────────────────
+
+export interface VoiceStatus {
+  available: boolean;
+  keys: number;
+  healthy: number;
+  stt_model: string;
+  tts_model: string;
+}
+
+export interface TranscribeRequest {
+  audio_b64: string;
+  mime?: string;
+}
+
+export interface TranscribeResult {
+  text: string;
+}
+
+export interface SpeakRequest {
+  text: string;
+  voice?: string | null;
+}
+
+export interface SpeakResult {
+  pcm_b64: string;
+  sample_rate: number;
 }

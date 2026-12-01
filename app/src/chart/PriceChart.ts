@@ -7,6 +7,7 @@
 
 import {
   CandlestickSeries,
+  LineSeries,
   ColorType,
   CrosshairMode,
   LineStyle,
@@ -18,14 +19,17 @@ import type {
   IChartApi,
   IPriceLine,
   ISeriesApi,
+  LineData,
+  MouseEventParams,
   ISeriesMarkersPluginApi,
   SeriesMarker,
   Time,
   UTCTimestamp,
 } from "lightweight-charts";
 import type { Bar } from "../api/types";
-import { epochSec } from "../lib/format";
+import { TICK, epochSec, price } from "../lib/format";
 import { cssVar } from "../lib/theme";
+import { EMA_COLORS, emaSeries } from "./indicators";
 import type { TradeZone } from "./zones";
 import { ZonesPrimitive } from "./zones";
 
@@ -61,6 +65,10 @@ export class PriceChart {
   private lines: IPriceLine[] = [];
   private lastTime: UTCTimestamp | null = null;
   private count = 0;
+  private bars: Bar[] = [];
+  private emaLengths: number[] = [];
+  private readonly emaSeries = new Map<number, ISeriesApi<"Line">>();
+  private readonly legend: HTMLElement;
 
   constructor(readonly container: HTMLElement) {
     const text = cssVar("--color-text-muted");
@@ -115,6 +123,79 @@ export class PriceChart {
       font: cssVar("--font-mono"),
     });
     this.series.attachPrimitive(this.zonesPrim);
+    this.legend = document.createElement("div");
+    this.legend.className = "chart-legend mono";
+    this.legend.setAttribute("aria-label", "Bar values");
+    container.appendChild(this.legend);
+    this.chart.subscribeCrosshairMove((p) => this.renderLegend(p));
+  }
+
+  /** Price under a click, rounded to the tick. Calls ``fn`` once per click on the plot. */
+  onPriceClick(fn: (price: number) => void): void {
+    this.chart.subscribeClick((p) => {
+      if (!p.point) return;
+      const v = this.series.coordinateToPrice(p.point.y);
+      if (v === null) return;
+      fn(Math.round(Number(v) / TICK) * TICK);
+    });
+  }
+
+  /** Draw one EMA line per length (empty list removes them). */
+  setEmas(lengths: number[]): void {
+    this.emaLengths = [...new Set(lengths.filter((n) => n >= 1 && n <= 500))].slice(0, 6);
+    for (const [n, s] of this.emaSeries) {
+      if (!this.emaLengths.includes(n)) {
+        this.chart.removeSeries(s);
+        this.emaSeries.delete(n);
+      }
+    }
+    this.emaLengths.forEach((n, i) => {
+      if (this.emaSeries.has(n)) return;
+      const s = this.chart.addSeries(LineSeries, {
+        color: EMA_COLORS[i % EMA_COLORS.length],
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        title: `EMA ${n}`,
+      });
+      this.emaSeries.set(n, s);
+    });
+    this.redrawEmas();
+  }
+
+  private redrawEmas(): void {
+    for (const [n, s] of this.emaSeries) {
+      const data: LineData<Time>[] = emaSeries(this.bars, n).map(({ i, v }) => ({
+        time: epochSec(this.bars[i]!.ts) as UTCTimestamp,
+        value: v,
+      }));
+      s.setData(data);
+    }
+  }
+
+  private renderLegend(p: MouseEventParams<Time> | null): void {
+    const c = p?.seriesData.get(this.series) as CandlestickData<Time> | undefined;
+    const last = this.bars.at(-1);
+    const o = c?.open ?? last?.o;
+    const hi = c?.high ?? last?.h;
+    const lo = c?.low ?? last?.l;
+    const cl = c?.close ?? last?.c;
+    if (o === undefined || hi === undefined || lo === undefined || cl === undefined) {
+      this.legend.textContent = "";
+      return;
+    }
+    const ch = cl - o;
+    const emas = this.emaLengths
+      .map((n) => {
+        const v = p?.seriesData.get(this.emaSeries.get(n)!) as LineData<Time> | undefined;
+        const val = v?.value ?? emaSeries(this.bars, n).at(-1)?.v;
+        return val === undefined ? "" : `EMA${n} ${price(val)}`;
+      })
+      .filter(Boolean)
+      .join("  ");
+    this.legend.dataset.sign = ch >= 0 ? "up" : "down";
+    this.legend.textContent = `O ${price(o)}  H ${price(hi)}  L ${price(lo)}  C ${price(cl)}  ${ch >= 0 ? "+" : ""}${ch.toFixed(2)}${emas ? `   ${emas}` : ""}`;
   }
 
   get barCount(): number {
@@ -126,11 +207,14 @@ export class PriceChart {
   }
 
   setBars(bars: Bar[]): void {
+    this.bars = [...bars];
     const data = bars.map(toCandle);
     this.series.setData(data);
     this.count = data.length;
     this.lastTime = (data.at(-1)?.time as UTCTimestamp | undefined) ?? null;
     this.redrawZones();
+    this.redrawEmas();
+    this.renderLegend(null);
     if (data.length) this.chart.timeScale().scrollToRealTime();
   }
 
@@ -139,10 +223,17 @@ export class PriceChart {
     const c = toCandle(bar);
     const t = c.time as UTCTimestamp;
     if (this.lastTime !== null && t < this.lastTime) return;
-    if (this.lastTime === null || t > this.lastTime) this.count += 1;
+    if (this.lastTime === null || t > this.lastTime) {
+      this.count += 1;
+      this.bars.push(bar);
+    } else {
+      this.bars[this.bars.length - 1] = bar;
+    }
     this.series.update(c);
     this.lastTime = t;
     this.redrawZones();
+    if (this.emaSeries.size) this.redrawEmas();
+    this.renderLegend(null);
   }
 
   setMarkers(markers: ChartMarker[]): void {
@@ -184,6 +275,8 @@ export class PriceChart {
   }
 
   reset(): void {
+    this.bars = [];
+    this.redrawEmas();
     this.series.setData([]);
     this.count = 0;
     this.setMarkers([]);

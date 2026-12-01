@@ -11,8 +11,9 @@
  */
 
 import path from "node:path";
-import { BrowserWindow, Menu, app, ipcMain, shell } from "electron";
+import { BrowserWindow, Menu, app, ipcMain, session, shell } from "electron";
 import { BackendProcess } from "./backend";
+import { isTerminalTask, openTerminal } from "./terminal";
 
 const BACKEND_URL = process.env.ILQS_BACKEND_URL ?? "http://127.0.0.1:8765";
 // `ilqs` lives in the project venv, so a GUI-launched app must go through uv; plain `ilqs` is the fallback.
@@ -20,11 +21,9 @@ const BACKEND_CMD = process.env.ILQS_BACKEND_CMD ?? "uv run ilqs serve || ilqs s
 
 if (process.env.ILQS_USER_DATA) app.setPath("userData", process.env.ILQS_USER_DATA);
 
-const backend = new BackendProcess({
-  command: BACKEND_CMD,
-  url: BACKEND_URL,
-  cwd: process.env.ILQS_BACKEND_CWD ?? path.resolve(__dirname, "..", ".."),
-});
+const BACKEND_CWD = process.env.ILQS_BACKEND_CWD ?? path.resolve(__dirname, "..", "..");
+
+const backend = new BackendProcess({ command: BACKEND_CMD, url: BACKEND_URL, cwd: BACKEND_CWD });
 
 let win: BrowserWindow | null = null;
 
@@ -85,6 +84,10 @@ function registerIpc(): void {
     if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);
     return undefined;
   });
+  ipcMain.handle("ilqs:open-terminal", async (_e, task: unknown) => {
+    if (!isTerminalTask(task)) throw new Error("unknown terminal task");
+    await openTerminal(task, BACKEND_CWD);
+  });
   backend.onStatus((s) => win?.webContents.send("ilqs:backend-status", s));
 }
 
@@ -98,6 +101,12 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(() => {
+    // Microphone only (dictation and hands-free voice); every other permission is refused.
+    session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, details) => {
+      const types = "mediaTypes" in details ? (details.mediaTypes ?? []) : [];
+      cb(perm === "media" && types.every((t) => t === "audio"));
+    });
+    session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === "media");
     registerIpc();
     buildMenu();
     win = createWindow();

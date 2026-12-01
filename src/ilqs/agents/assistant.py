@@ -44,6 +44,7 @@ from ilqs.agents.prompts import (
     ASSISTANT_SYSTEM,
     FINAL_NUDGE,
     ROUTE_HINT,
+    SCOPE_HINTS,
     TURN_PROMPT,
 )
 from ilqs.agents.router import RouteDecision, decide_backtest_route, is_backtest_request
@@ -76,6 +77,24 @@ class _Call:
         self.id = id_
         self.name = name
         self.args = args if isinstance(args, dict) else {}
+
+
+ProgressSink = Callable[[dict[str, Any]], None]
+
+
+def _emit(
+    sink: ProgressSink | None,
+    stage: str,
+    name: str | None = None,
+    ok: bool | None = None,
+    step: int = 0,
+) -> None:
+    if sink is None:
+        return
+    try:
+        sink({"stage": stage, "name": name, "ok": ok, "step": step})
+    except Exception:  # a broken UI sink must never break the turn
+        _log.debug("progress sink failed", exc_info=True)
 
 
 def _native_calls(res: LLMResult, start: int) -> list[_Call]:
@@ -133,12 +152,17 @@ class Assistant:
     # ── API protocol ────────────────────────────────────────────────────────
 
     def turn(
-        self, text: str, history: list[dict[str, str]], model: str | None = None
+        self,
+        text: str,
+        history: list[dict[str, str]],
+        model: str | None = None,
+        context: Mapping[str, Any] | None = None,
+        on_event: ProgressSink | None = None,
     ) -> dict[str, Any]:
         """``ilqs.api.protocols.Assistant``: one turn as ``{messages, tool_calls, ui_actions}``."""
         provider = self.providers(model) if (self.providers and model) else self.provider
         msgs = [ChatMessage.model_validate(m) for m in history if m.get("role") != "system"]
-        return self.run(text, msgs, provider=provider).to_api()
+        return self.run(text, msgs, context, provider=provider, on_event=on_event).to_api()
 
     # ── the loop ────────────────────────────────────────────────────────────
 
@@ -148,6 +172,7 @@ class Assistant:
         history: Sequence[ChatMessage] = (),
         context: Mapping[str, Any] | None = None,
         provider: LLMProvider | None = None,
+        on_event: ProgressSink | None = None,
     ) -> TurnResult:
         """One chat turn.
 
@@ -156,6 +181,9 @@ class Assistant:
             history: Earlier messages, oldest first.
             context: App state shown to the model and the router (e.g. ``{"date": ...}``).
             provider: Overrides the default provider for this turn.
+            on_event: Called with ``{"stage", "name", "ok", "step"}`` as the turn runs
+                (thinking, tool_start, tool_done), so a UI can show progress. The reply
+                text itself is not token-streamed: ``claude -p`` returns it whole.
 
         Returns:
             The turn. Provider failures are returned as ``status="provider_error"``,
@@ -172,6 +200,7 @@ class Assistant:
         while True:
             at_limit = len(turn.tool_calls) >= self.max_tool_calls
             offset = self.journal.offset() if self.journal else 0
+            _emit(on_event, "thinking", step=turn.rounds + 1)
             res = llm.complete(self._request(llm, transcript, route, context, at_limit))
             turn.rounds += 1
             if res.status not in (LLMStatus.OK, LLMStatus.PARSE_ERROR):
@@ -198,7 +227,10 @@ class Assistant:
                 turn.status = "tool_limit"
                 return self._finish(turn, text, history, context, LIMIT_REPLY)
             for call in calls[: self.max_tool_calls - len(turn.tool_calls)]:
+                _emit(on_event, "tool_start", call.name, step=turn.rounds)
                 msg = self._execute(turn, call, route, context, text)
+                last = turn.tool_calls[-1]
+                _emit(on_event, "tool_done", last.name, ok=last.ok, step=turn.rounds)
                 turn.messages.append(msg)
                 transcript.append(msg)
 
@@ -221,7 +253,11 @@ class Assistant:
                 schemas = json.dumps(self.registry.schemas(), separators=(",", ":"))
                 system += "\n" + ACTION_PROTOCOL.substitute(tools=schemas)
         head = ""
-        if context:
+        ctx = dict(context or {})
+        scope = str(ctx.pop("scope", "desk"))
+        head += SCOPE_HINTS.get(scope, "")
+        if ctx:
+            context = ctx
             head += f"<<<desk context>>>\n{json.dumps(dict(context), default=str)}\n"
             head += "<<<end desk context>>>\n"
         if route is not None:

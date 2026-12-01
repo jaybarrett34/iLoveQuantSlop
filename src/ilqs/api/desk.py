@@ -33,6 +33,7 @@ from ilqs.broker.events import EventLog
 from ilqs.broker.market_stream import MarketFeed
 from ilqs.broker.order_manager import OrderManager
 from ilqs.core.errors import ErrorCode, IlqsError
+from ilqs.core.interfaces import BarSource as BarSourceLike
 from ilqs.core.interfaces import BrokerClient
 from ilqs.core.logging import get_logger, log_error
 from ilqs.core.models import (
@@ -88,6 +89,8 @@ class Desk:
         self.orders = OrderManager(broker, ExecutionGate(settings.allow_execution, live), events)
         self.guardrail = Guardrail.from_settings(settings)
         self.policy = AutoApprovePolicy.from_settings(settings)
+        if not live and settings.practice_relaxed_auto:
+            self.policy.relaxed_max_per_day = settings.practice_auto_max_per_day
         self.bars: deque[Bar] = deque(maxlen=600)
         self.drafts: dict[str, BracketOrder] = {}
         self._lock = threading.RLock()
@@ -360,3 +363,29 @@ class Desk:
                 auto_approved_today=self.policy.approved_today(self.now()),
                 account=self.broker.account(),
             )
+
+
+class DeskFirstBars:
+    """Bars the chart shows first, then stored history for anything older.
+
+    The desk's live (or simulated) bars win on any shared timestamp, so ``get_bars`` and the
+    chart never disagree. ``latest`` serves "the last N bars" without a time window.
+    """
+
+    def __init__(self, desk: Desk, history: BarSourceLike | None) -> None:
+        self.desk = desk
+        self.history = history
+
+    def latest(self, n: int) -> list[Bar]:
+        live = list(self.desk.bars)
+        if len(live) >= n or self.history is None:
+            return live[-n:]
+        end = live[0].ts if live else self.desk.now()
+        older = self.history.bars(end - timedelta(days=4), end)
+        return [*older, *live][-n:]
+
+    def bars(self, start: datetime, end: datetime) -> list[Bar]:
+        live = {b.ts: b for b in self.desk.bars if start <= b.ts < end}
+        hist = self.history.bars(start, end) if self.history is not None else []
+        merged = {b.ts: b for b in hist} | live
+        return [merged[k] for k in sorted(merged)]

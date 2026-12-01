@@ -204,24 +204,22 @@ test("a label save writes one row", async ({ page, backend }) => {
   await shot(page, "flow-labels");
 });
 
-test("a research question saves with its ticked notes", async ({ page, backend }) => {
+test("Labels has no research-questions tab and can generate reviews to rate", async ({ page }) => {
   await tab(page, "Labels").click();
-  await page.getByRole("tab", { name: "Research questions" }).click();
-  await page
-    .getByRole("textbox", { name: "Question", exact: true })
-    .fill("What did the notes find about the 15 minute lean?");
-  const notes = page.getByRole("group", { name: "Relevant notes" });
-  const first = notes.getByRole("checkbox").first();
-  const ticked = await first.getAttribute("value");
-  await first.check();
-  await page.getByRole("button", { name: "Save question" }).click();
-  await expect(page.getByRole("status", { name: "Question progress" })).toContainText("1 of 20");
-  const file = path.join(backend.dataDir, "labels", "rag_questions.csv");
-  const rows = readCsv(fs.readFileSync(file, "utf8"));
-  expect(rows).toHaveLength(1);
-  expect(rows[0]?.question_id).toBe("q001");
-  expect(ticked).toMatch(/^[a-z0-9-]+$/);
-  expect(rows[0]?.relevant_note_ids).toBe(ticked);
+  await expect(page.getByRole("tab", { name: "Research questions" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Generate reviews to rate" }).click();
+  await expect(page.getByText(/Queued \d+ reviews \(stub\/template\)/)).toBeVisible();
+});
+
+test("Journal, Results and Strategies each have their own assistant", async ({ page }) => {
+  for (const [name, label] of [
+    ["Journal", "Journal assistant"],
+    ["Results", "Results assistant"],
+    ["Strategies", "Strategy assistant"],
+  ] as const) {
+    await tab(page, name).click();
+    await expect(page.getByRole("complementary", { name: label, exact: true })).toBeVisible();
+  }
 });
 
 test("Results shows a panel per test with its caption", async ({ page }) => {

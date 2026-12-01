@@ -15,5 +15,7 @@ contextBridge.exposeInMainWorld("ilqs", {
   onBackendStatus: (fn: (s: unknown) => void) => subscribe("ilqs:backend-status", fn),
   restartBackend: () => ipcRenderer.invoke("ilqs:backend-restart"),
   openExternal: (url: string) => ipcRenderer.invoke("ilqs:open-external", url),
+  openTerminal: (task: "projectx" | "claude-login") =>
+    ipcRenderer.invoke("ilqs:open-terminal", task),
   onMenu: (fn: (item: string) => void) => subscribe("ilqs:menu", fn),
 });

@@ -101,12 +101,34 @@ class ChatMessage(Loose):
     content: str
 
 
+class ChartContext(Loose):
+    """What the trader has on the chart, so the model reads the same picture."""
+
+    timeframe: Literal["1m", "5m"] = "1m"
+    emas: list[int] = Field(default_factory=list, max_length=6)
+
+
+ChatScope = Literal["desk", "strategies", "results", "journal"]
+
+
 class ChatRequest(Loose):
     text: str = Field(min_length=1, max_length=8000)
     model: str | None = None
     history: list[ChatMessage] = Field(default_factory=list)
     strategy: str | None = None
     view: Literal["live", "backtest"] | None = None
+    scope: ChatScope = "desk"
+    chart: ChartContext | None = None
+
+
+class ChatProgress(Body):
+    """``WS /ws/chat`` progress during a turn, before the ``reply``."""
+
+    type: Literal["progress"] = "progress"
+    stage: Literal["thinking", "tool_start", "tool_done"]
+    name: str | None = None
+    ok: bool | None = None
+    step: int = 0
 
 
 class ChatReply(Body):
@@ -354,6 +376,69 @@ class ReviewQueue(Body):
     items: list[ReviewToScore]
 
 
+class GenerateReviewsRequest(Loose):
+    count: int = Field(default=5, ge=1, le=20)
+    strategy: str = Field(default="trend_pullback", pattern=r"^[a-z0-9_]{1,64}$")
+    model: str | None = None
+    stub: bool = False
+    seed: int | None = None
+
+
+class GenerateReviewsResult(Body):
+    added: int
+    total: int
+    produced_by: str
+
+
+class ProjectXStatus(Body):
+    configured: bool
+    user: str | None = None
+    account: str | None = None
+    source: str | None = None
+    execution_enabled: bool
+    live_feed: bool
+
+
+class ClaudeStatus(Body):
+    installed: bool
+    binary: str | None = None
+
+
+class ConnectionsResponse(Body):
+    projectx: ProjectXStatus
+    claude: ClaudeStatus
+
+
+# ── voice ────────────────────────────────────────────────────────────────────
+
+
+class VoiceStatus(Body):
+    available: bool
+    keys: int
+    healthy: int
+    stt_model: str
+    tts_model: str
+
+
+class TranscribeRequest(Loose):
+    audio_b64: str = Field(min_length=1, max_length=8_000_000)  # about 90 s of opus
+    mime: str = Field(default="audio/webm", pattern=r"^audio/[a-z0-9.+-]+(;.*)?$")
+
+
+class TranscribeResult(Body):
+    text: str
+
+
+class SpeakRequest(Loose):
+    text: str = Field(min_length=1, max_length=8000)
+    voice: str | None = Field(default=None, pattern=r"^[A-Za-z]{2,24}$")
+
+
+class SpeakResult(Body):
+    pcm_b64: str
+    sample_rate: int
+
+
 class NoteRef(Body):
     id: str
     title: str
@@ -411,6 +496,7 @@ RESPONSE_MODELS: tuple[type[BaseModel], ...] = (
     DeskState,
     ChatReply,
     ChatSocketError,
+    ChatProgress,
     ToolCallRecord,
     TicketView,
     BacktestAction,
@@ -438,6 +524,13 @@ RESPONSE_MODELS: tuple[type[BaseModel], ...] = (
     LabelExportResult,
     RubricResponse,
     ReviewQueue,
+    GenerateReviewsResult,
+    ConnectionsResponse,
+    ProjectXStatus,
+    ClaudeStatus,
+    VoiceStatus,
+    TranscribeResult,
+    SpeakResult,
     NotesResponse,
     OfflineState,
     ModelSettings,
@@ -454,6 +547,10 @@ REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     SwitchRequest,
     LabelSaveRequest,
     ModelSettingsUpdate,
+    ChartContext,
+    GenerateReviewsRequest,
+    TranscribeRequest,
+    SpeakRequest,
 )
 """Every body the app sends."""
 

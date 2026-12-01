@@ -1,0 +1,120 @@
+"""Speech-to-text and text-to-speech through the Gemini REST API (no SDK needed).
+
+``transcribe`` sends one recorded clip and asks for a verbatim transcript.
+``speak`` returns 16-bit mono PCM (24 kHz) from the TTS model.
+Both run through ``KeyPool``, so a rate-limited key hands over to the next one.
+"""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from ilqs.core.settings import Settings
+from ilqs.voice.keypool import KeyPool
+
+API = "https://generativelanguage.googleapis.com/v1beta/models"
+STT_PROMPT = (
+    "Transcribe this audio verbatim in English. It is a trader talking to a trading "
+    "assistant about MNQ futures (terms like EMA, VWAP, long, short, ticks, stop, target). "
+    "Return only the words spoken, no labels. If there is no speech, return an empty string."
+)
+MAX_TTS_CHARS = 1500
+TTS_RATE = 24_000
+
+
+class VoiceError(RuntimeError):
+    """A voice call failed for a reason other than key rotation."""
+
+
+@dataclass
+class Speech:
+    pcm_b64: str
+    sample_rate: int = TTS_RATE
+
+
+def _post(client: httpx.Client, model: str, key: str, body: dict[str, Any]) -> dict[str, Any]:
+    r = client.post(
+        f"{API}/{model}:generateContent",
+        headers={"x-goog-api-key": key, "content-type": "application/json"},
+        json=body,
+    )
+    r.raise_for_status()  # HTTPStatusError carries .response.status_code for the pool
+    out: dict[str, Any] = r.json()
+    return out
+
+
+def _b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode()
+
+
+def _parts(resp: dict[str, Any]) -> list[dict[str, Any]]:
+    cands = resp.get("candidates") or []
+    if not cands:
+        raise VoiceError("Gemini returned no candidates")
+    parts: list[dict[str, Any]] = (cands[0].get("content") or {}).get("parts") or []
+    return parts
+
+
+def speakable(text: str) -> str:
+    """Text for TTS: markdown symbols dropped, capped so a long reply is summarized by length."""
+    clean = text.replace("**", "").replace("`", "").replace("#", "").strip()
+    return clean if len(clean) <= MAX_TTS_CHARS else clean[:MAX_TTS_CHARS].rsplit(" ", 1)[0] + "."
+
+
+class GeminiVoice:
+    """Gemini STT and TTS over a rotating key pool."""
+
+    def __init__(self, settings: Settings, client: httpx.Client | None = None) -> None:
+        self.settings = settings
+        self.pool = KeyPool(settings.voice_keys, settings.gemini_key_cooldown_s)
+        self.client = client or httpx.Client(timeout=60.0)
+
+    @property
+    def available(self) -> bool:
+        return len(self.pool) > 0
+
+    def transcribe(self, audio: bytes, mime: str) -> str:
+        body = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": STT_PROMPT},
+                        {
+                            "inline_data": {
+                                "mime_type": mime,
+                                "data": base64.b64encode(audio).decode(),
+                            }
+                        },
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0},
+        }
+        model = self.settings.voice_stt_model
+        resp = self.pool.call(lambda k: _post(self.client, model, k, body))
+        return " ".join(p.get("text", "") for p in _parts(resp)).strip()
+
+    def speak(self, text: str, voice: str | None = None) -> Speech:
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": speakable(text)}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {"voiceName": voice or self.settings.voice_tts_voice}
+                    }
+                },
+            },
+        }
+        model = self.settings.voice_tts_model
+        resp = self.pool.call(lambda k: _post(self.client, model, k, body))
+        for p in _parts(resp):
+            data = (p.get("inlineData") or p.get("inline_data") or {}).get("data")
+            if data:
+                return Speech(pcm_b64=data)
+        raise VoiceError("Gemini TTS returned no audio")

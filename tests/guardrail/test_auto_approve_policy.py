@@ -110,3 +110,19 @@ def test_settings_threshold_and_cap_are_used():
         Settings(auto_approve_min_conf=0.8, auto_approve_max_per_day=1)
     )
     assert (p.min_confidence, p.max_per_day) == (0.8, 1)
+
+
+def test_relaxed_practice_skips_calibration_but_keeps_guardrail_and_lfa(make_account):
+    p = AutoApprovePolicy(min_confidence=0.6, max_per_day=3, enabled=True, relaxed_max_per_day=50)
+    assert p.decide(PASS, None, make_account(), NOW).approve
+    assert not p.decide(FAIL, None, make_account(), NOW).approve
+    assert not p.decide(PASS, None, make_account(AccountKind.LIVE_FUNDED), NOW).approve
+
+
+def test_relaxed_cap_replaces_the_strict_cap(make_account):
+    p = AutoApprovePolicy(min_confidence=0.6, max_per_day=1, enabled=True, relaxed_max_per_day=2)
+    for _ in range(2):
+        p.record(NOW)
+    d = p.decide(PASS, None, make_account(), NOW)
+    assert not d.approve
+    assert any("daily cap 2" in r for r in d.reasons)

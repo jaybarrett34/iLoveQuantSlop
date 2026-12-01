@@ -20,6 +20,7 @@ import { BackendBanner, Toasts } from "./components/Banner";
 import { AboutDialog } from "./components/dialogs";
 import { Header, TABS } from "./components/Header";
 import { LiveOrdersBar } from "./components/LiveOrdersBar";
+import { ChatPanel } from "./chat/ChatPanel";
 import { DeskView } from "./desk/DeskView";
 import { h } from "./lib/dom";
 import { ConfirmStrategyModal } from "./strategy/ConfirmStrategyModal";
@@ -27,6 +28,11 @@ import { JournalView } from "./views/JournalView";
 import { LabelsView } from "./views/LabelsView";
 import { ResultsView } from "./views/ResultsView";
 import { StrategiesView } from "./views/StrategiesView";
+
+/** A tab's content with its own assistant, scoped to that tab, on the right. */
+function withChat(ctx: Ctx, content: HTMLElement, scope: "strategies" | "results" | "journal") {
+  return h("div", { class: "with-chat" }, content, new ChatPanel(ctx, { scope }).el);
+}
 
 class App {
   private readonly views = new Map<TabId, HTMLElement>();
@@ -42,10 +48,10 @@ class App {
     new ConfirmStrategyModal(ctx);
     const content: Record<TabId, HTMLElement> = {
       desk: new DeskView(ctx).el,
-      strategies: new StrategiesView(ctx).el,
-      results: new ResultsView(ctx).el,
+      strategies: withChat(ctx, new StrategiesView(ctx).el, "strategies"),
+      results: withChat(ctx, new ResultsView(ctx).el, "results"),
       labels: new LabelsView(ctx).el,
-      journal: new JournalView(ctx).el,
+      journal: withChat(ctx, new JournalView(ctx).el, "journal"),
     };
     const main = h("main", { class: "views" });
     for (const t of TABS) {

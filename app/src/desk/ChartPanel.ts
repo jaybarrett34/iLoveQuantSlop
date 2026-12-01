@@ -1,6 +1,11 @@
 /**
- * Left side of the Desk: symbol header, Live | Backtest switch, timeframe, the two charts
- * (both stay mounted; the hidden one keeps its data), and a slim stats line.
+ * Left side of the Desk: symbol header, Practice/Live | Backtest switch, timeframe, EMA
+ * config, the two charts (both stay mounted; the hidden one keeps its data), a stats line
+ * and the manual order ticket.
+ *
+ * The first mode reads "Practice" unless a ProjectX account is connected with order
+ * sending on (health.live_broker); only then does it read "Live". Volume is shown only
+ * from a real feed: the synthetic feed's volume is not market volume.
  */
 
 import type { Ctx } from "../app/context";
@@ -9,6 +14,7 @@ import { BarBook } from "../chart/aggregate";
 import type { PriceLineSpec } from "../chart/PriceChart";
 import { PriceChart } from "../chart/PriceChart";
 import { Segmented, h } from "../lib/dom";
+import { OrderTicket } from "./OrderTicket";
 import { price, usd } from "../lib/format";
 
 export type DeskMode = "live" | "backtest";
@@ -35,6 +41,8 @@ export class ChartPanel {
   private btSubtitle = "No backtest yet. Ask the assistant to replay a strategy.";
   private btStats = "";
   private loaded = false;
+  private readonly emaInput: HTMLInputElement;
+  private readonly modeLabel: HTMLElement;
 
   constructor(private readonly ctx: Ctx) {
     this.lastEl = h("span", { class: "sym-last mono", aria: { label: "Last price" }, text: "--" });
@@ -49,6 +57,14 @@ export class ChartPanel {
       "live",
       (m) => this.setMode(m),
     );
+    this.modeLabel = this.modeSwitch.el.querySelector<HTMLElement>("[role=radio]")!;
+    this.emaInput = h("input", {
+      class: "input input-ema mono",
+      attrs: { value: ctx.chart.get().emas.join(","), spellcheck: "false" },
+      aria: { label: "EMA lengths, comma separated" },
+      title: "EMA lengths, comma separated (up to 6). Empty hides them.",
+    });
+    this.emaInput.addEventListener("change", () => this.setEmas(this.emaInput.value));
     this.tfSwitch = new Segmented<Tf>(
       "Timeframe",
       [
@@ -94,7 +110,18 @@ export class ChartPanel {
           this.changeEl,
           this.subtitle,
         ),
-        h("div", { class: "chart-controls" }, this.modeSwitch.el, this.tfSwitch.el),
+        h(
+          "div",
+          { class: "chart-controls" },
+          this.modeSwitch.el,
+          this.tfSwitch.el,
+          h(
+            "label",
+            { class: "ema-pick" },
+            h("span", { class: "muted", text: "EMA" }),
+            this.emaInput,
+          ),
+        ),
       ),
       h("div", { class: "chart-body" }, this.liveHost, this.btHost, this.empty),
       h(
@@ -113,6 +140,17 @@ export class ChartPanel {
 
     this.live = new PriceChart(this.liveHost);
     this.backtest = new PriceChart(this.btHost);
+    this.live.setEmas(ctx.chart.get().emas);
+    this.backtest.setEmas(ctx.chart.get().emas);
+    this.live.onPriceClick((p) => ctx.bus.emit("chart-price", p));
+    const ticket = new OrderTicket(ctx);
+    this.el.appendChild(ticket.el);
+    ctx.liveBroker.subscribe((live) => {
+      this.modeLabel.textContent = live ? "Live" : "Practice";
+      this.el.dataset.broker = live ? "live" : "practice";
+      this.render();
+    });
+    ctx.feed.subscribe(() => this.renderLiveHeader());
 
     ctx.whenUp(() => void this.loadHistory());
     ctx.bus.on("live-bar", (b) => {
@@ -148,8 +186,21 @@ export class ChartPanel {
     return this.tf === "5m" ? 5 : 1;
   }
 
+  private setEmas(raw: string): void {
+    const emas = raw
+      .split(/[\s,]+/)
+      .map((x) => Math.round(Number(x)))
+      .filter((n) => Number.isFinite(n) && n >= 2 && n <= 500)
+      .slice(0, 6);
+    this.emaInput.value = emas.join(",");
+    this.ctx.chart.set({ ...this.ctx.chart.get(), emas });
+    this.live.setEmas(emas);
+    this.backtest.setEmas(emas);
+  }
+
   private setTimeframe(tf: Tf): void {
     this.tf = tf;
+    this.ctx.chart.set({ ...this.ctx.chart.get(), timeframe: tf });
     this.live.setBars(this.book.all(this.tfMinutes));
     this.render();
   }
@@ -200,14 +251,20 @@ export class ChartPanel {
     const hi = Math.max(...bars.map((b) => b.h));
     const lo = Math.min(...bars.map((b) => b.l));
     const vol = bars.reduce((a, b) => a + (b.v ?? 0), 0);
-    this.stats.textContent = `High ${price(hi)}   Low ${price(lo)}   Range ${(hi - lo).toFixed(2)}   Volume ${vol.toLocaleString("en-US")}   Bars ${bars.length}`;
+    const volText =
+      this.ctx.synthetic || vol === 0
+        ? "Volume n/a (simulated feed)"
+        : `Volume ${vol.toLocaleString("en-US")}`;
+    this.stats.textContent = `High ${price(hi)}   Low ${price(lo)}   Range ${(hi - lo).toFixed(2)}   ${volText}   Bars ${bars.length}`;
   }
 
   private render(): void {
     const live = this.mode === "live";
     this.empty.hidden = !live || this.loaded;
     if (live) {
-      this.subtitle.textContent = `Micro Nasdaq-100 futures, ${this.tf}, ${this.ctx.desk.get()?.account?.kind ?? "paper"}`;
+      const feed = this.ctx.synthetic ? "simulated feed, 1 bar per minute" : "ProjectX feed";
+      const acct = this.ctx.desk.get()?.account?.kind ?? "paper";
+      this.subtitle.textContent = `Micro Nasdaq-100 futures, ${this.tf}, ${acct}, ${feed}`;
       this.renderLiveHeader();
     } else {
       this.subtitle.textContent = this.btSubtitle;

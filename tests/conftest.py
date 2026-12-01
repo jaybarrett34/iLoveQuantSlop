@@ -107,6 +107,8 @@ def settings(tmp_path: Path) -> Settings:
         strategies_dir=tmp_path / "strategies",
         labels_dir=tmp_path / "labels",
         log_dir=tmp_path / "logs",
+        # Most tests pin the strict auto-approve policy; relaxed practice has its own tests.
+        practice_relaxed_auto=False,
     )
 
 

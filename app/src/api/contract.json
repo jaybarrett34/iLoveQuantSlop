@@ -260,6 +260,13 @@
         "cancelled"
       ]
     },
+    "ChartContext": {
+      "fields": [
+        "timeframe",
+        "emas"
+      ],
+      "required": []
+    },
     "ChatMessage": {
       "fields": [
         "role",
@@ -268,6 +275,18 @@
       "required": [
         "role",
         "content"
+      ]
+    },
+    "ChatProgress": {
+      "fields": [
+        "type",
+        "stage",
+        "name",
+        "ok",
+        "step"
+      ],
+      "required": [
+        "stage"
       ]
     },
     "ChatReply": {
@@ -287,7 +306,9 @@
         "model",
         "history",
         "strategy",
-        "view"
+        "view",
+        "scope",
+        "chart"
       ],
       "required": [
         "text"
@@ -316,6 +337,15 @@
         "reason"
       ]
     },
+    "ClaudeStatus": {
+      "fields": [
+        "installed",
+        "binary"
+      ],
+      "required": [
+        "installed"
+      ]
+    },
     "ConfirmStrategyAction": {
       "fields": [
         "type",
@@ -325,6 +355,16 @@
       "required": [
         "spec",
         "yaml"
+      ]
+    },
+    "ConnectionsResponse": {
+      "fields": [
+        "projectx",
+        "claude"
+      ],
+      "required": [
+        "projectx",
+        "claude"
       ]
     },
     "DeskState": {
@@ -460,6 +500,28 @@
         "auto_approved_today",
         "account",
         "fills"
+      ]
+    },
+    "GenerateReviewsRequest": {
+      "fields": [
+        "count",
+        "strategy",
+        "model",
+        "stub",
+        "seed"
+      ],
+      "required": []
+    },
+    "GenerateReviewsResult": {
+      "fields": [
+        "added",
+        "total",
+        "produced_by"
+      ],
+      "required": [
+        "added",
+        "total",
+        "produced_by"
       ]
     },
     "GuardrailVerdict": {
@@ -675,6 +737,21 @@
       ],
       "required": []
     },
+    "ProjectXStatus": {
+      "fields": [
+        "configured",
+        "user",
+        "account",
+        "source",
+        "execution_enabled",
+        "live_feed"
+      ],
+      "required": [
+        "configured",
+        "execution_enabled",
+        "live_feed"
+      ]
+    },
     "RejectRequest": {
       "fields": [
         "client_id"
@@ -783,6 +860,25 @@
       ],
       "required": [
         "call"
+      ]
+    },
+    "SpeakRequest": {
+      "fields": [
+        "text",
+        "voice"
+      ],
+      "required": [
+        "text"
+      ]
+    },
+    "SpeakResult": {
+      "fields": [
+        "pcm_b64",
+        "sample_rate"
+      ],
+      "required": [
+        "pcm_b64",
+        "sample_rate"
       ]
     },
     "StateMessage": {
@@ -936,6 +1032,39 @@
         "execution",
         "mistakes",
         "lesson"
+      ]
+    },
+    "TranscribeRequest": {
+      "fields": [
+        "audio_b64",
+        "mime"
+      ],
+      "required": [
+        "audio_b64"
+      ]
+    },
+    "TranscribeResult": {
+      "fields": [
+        "text"
+      ],
+      "required": [
+        "text"
+      ]
+    },
+    "VoiceStatus": {
+      "fields": [
+        "available",
+        "keys",
+        "healthy",
+        "stt_model",
+        "tts_model"
+      ],
+      "required": [
+        "available",
+        "keys",
+        "healthy",
+        "stt_model",
+        "tts_model"
       ]
     }
   }

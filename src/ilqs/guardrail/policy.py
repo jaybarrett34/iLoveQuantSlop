@@ -66,11 +66,25 @@ class AutoApprovePolicy:
         enabled: Initial switch state; the app starts with it off.
     """
 
-    def __init__(self, min_confidence: float, max_per_day: int, enabled: bool = False) -> None:
+    def __init__(
+        self,
+        min_confidence: float,
+        max_per_day: int,
+        enabled: bool = False,
+        relaxed_max_per_day: int | None = None,
+    ) -> None:
         self.min_confidence = min_confidence
         self.max_per_day = max_per_day
         self.enabled = enabled
         self.counter = DailyCounter()
+        # Practice only (set by the desk when the broker is simulated): no calibrator needed,
+        # and this cap replaces max_per_day. None keeps the strict policy.
+        self.relaxed_max_per_day = relaxed_max_per_day
+
+    @property
+    def relaxed(self) -> bool:
+        """True in relaxed practice mode."""
+        return self.relaxed_max_per_day is not None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> AutoApprovePolicy:
@@ -110,12 +124,15 @@ class AutoApprovePolicy:
         reasons: list[str] = []
         if not self.enabled:
             reasons.append("auto-approve is off")
-        if calibrated_confidence is None or calibrated_confidence < self.min_confidence:
+        if not self.relaxed and (
+            calibrated_confidence is None or calibrated_confidence < self.min_confidence
+        ):
             reasons.append(f"calibrated confidence below {self.min_confidence}")
         if not verdict.passed:
             reasons.append("guardrail failed")
-        if self.approved_today(now) >= self.max_per_day:
-            reasons.append(f"daily cap {self.max_per_day} reached")
+        cap = self.relaxed_max_per_day if self.relaxed_max_per_day is not None else self.max_per_day
+        if self.approved_today(now) >= cap:
+            reasons.append(f"daily cap {cap} reached")
         if account is None or account.kind is AccountKind.LIVE_FUNDED:
             reasons.append("account missing or live funded")
         return AutoApproveDecision(approve=not reasons, reasons=reasons)

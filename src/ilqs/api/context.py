@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from starlette.requests import HTTPConnection
 
 from ilqs.agents.assistant import Assistant
-from ilqs.api.desk import Desk
+from ilqs.api.desk import Desk, DeskFirstBars
 from ilqs.api.fake_chat import DeskScriptProvider
 from ilqs.api.model_settings import ModelSettingsView
 from ilqs.api.schemas import BacktestRequest
@@ -73,7 +73,7 @@ class AppContext:
         models = ModelSettingsView(services.registry, s)
         tools = build_registry(
             ToolDeps(
-                bar_source=services.bars,
+                bar_source=DeskFirstBars(desk, services.bars),
                 indicators=latest_indicators,
                 notes_search=lazy_notes_search(s),
                 strategies=services.strategies,

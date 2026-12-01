@@ -9,6 +9,10 @@ from fastapi import APIRouter, Depends
 from ilqs.api.context import AppContext, ctx
 from ilqs.api.fallbacks.stores import safe_name
 from ilqs.api.schemas import (
+    ClaudeStatus,
+    ConnectionsResponse,
+    GenerateReviewsRequest,
+    GenerateReviewsResult,
     LabelExportResult,
     LabelRows,
     LabelSaveRequest,
@@ -19,6 +23,7 @@ from ilqs.api.schemas import (
     NoteRef,
     NotesResponse,
     OfflineState,
+    ProjectXStatus,
     ResultsList,
     ReviewQueue,
     RubricResponse,
@@ -164,3 +169,54 @@ def set_offline(req: SwitchRequest, c: Ctx) -> OfflineState:
     """Offline mode on or off: LLM calls are served from the response cache only."""
     out = c.models.update(ModelSettingsUpdate(offline=req.enabled))
     return OfflineState(enabled=out.offline)
+
+
+# ── review generation and connections ───────────────────────────────────────
+
+
+@router.post("/reviews/generate", response_model=GenerateReviewsResult)
+def generate_reviews(req: GenerateReviewsRequest, c: Ctx) -> GenerateReviewsResult:
+    """Replay a strategy, review its trades (template stub or a model), queue them to rate."""
+    import random
+
+    from ilqs.api.reviews_gen import generate
+
+    seed = req.seed if req.seed is not None else random.randrange(1_000_000)
+    added, produced = generate(c, req.count, req.strategy, req.model, req.stub, seed)
+    return GenerateReviewsResult(
+        added=added, total=len(c.services.labels.queue()), produced_by=produced
+    )
+
+
+def _connections(c: AppContext) -> ConnectionsResponse:
+    from ilqs.broker.credentials import status
+
+    s = c.services.settings
+    px = status(s)
+    claude_bin = c.services.registry.claude_binary.find()
+    return ConnectionsResponse(
+        projectx=ProjectXStatus(
+            configured=bool(px["configured"]),
+            user=px["user"] if isinstance(px["user"], str) else None,
+            account=px["account"] if isinstance(px["account"], str) else None,
+            source=px["source"] if isinstance(px["source"], str) else None,
+            execution_enabled=s.allow_execution,
+            live_feed=c.services.components.get("market") != "SyntheticMarketFeed",
+        ),
+        claude=ClaudeStatus(installed=claude_bin is not None, binary=claude_bin),
+    )
+
+
+@router.get("/connections", response_model=ConnectionsResponse)
+def connections(c: Ctx) -> ConnectionsResponse:
+    """ProjectX and Claude connection status. Never returns a key."""
+    return _connections(c)
+
+
+@router.post("/connections/projectx/disconnect", response_model=ConnectionsResponse)
+def projectx_disconnect(c: Ctx) -> ConnectionsResponse:
+    """Forget the saved ProjectX user and delete its Keychain key."""
+    from ilqs.broker.credentials import disconnect
+
+    disconnect(c.services.settings)
+    return _connections(c)

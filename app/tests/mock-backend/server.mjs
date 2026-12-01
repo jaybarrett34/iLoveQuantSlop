@@ -305,6 +305,30 @@ const routes = [
   ["GET", /^\/notes$/, () => ({ notes })],
   [
     "POST",
+    /^\/reviews\/generate$/,
+    (_m, b) => ({
+      added: Math.min(Number(b.count ?? 5), 5),
+      total: reviewQueue().length,
+      produced_by: b.stub ? "stub/template" : "fake/fake-model",
+    }),
+  ],
+  [
+    "GET",
+    /^\/connections$/,
+    () => ({
+      projectx: {
+        configured: false,
+        user: null,
+        account: null,
+        source: null,
+        execution_enabled: false,
+        live_feed: false,
+      },
+      claude: { installed: false, binary: null },
+    }),
+  ],
+  [
+    "POST",
     /^\/export\/labels$/,
     () => {
       const scores = labels.read("review_scores");

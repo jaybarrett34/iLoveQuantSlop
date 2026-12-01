@@ -125,19 +125,26 @@ class NoArgs(_Args):
 
 
 class GetBarsArgs(_Args):
-    """Bars with ``start <= ts < end`` (UTC; naive times are taken as UTC)."""
+    """Bars with ``start <= ts < end`` (UTC; naive times are taken as UTC).
 
-    start: datetime = Field(description="Window start, ISO 8601, UTC")
-    end: datetime = Field(description="Window end (exclusive), ISO 8601, UTC")
+    Leave out both ``start`` and ``end`` for the latest ``limit`` bars on the chart.
+    """
+
+    start: datetime | None = Field(default=None, description="Window start, ISO 8601, UTC")
+    end: datetime | None = Field(default=None, description="Window end (exclusive), ISO 8601, UTC")
     limit: int = Field(default=500, ge=1, le=2000, description="Keep only the last N bars")
 
     @field_validator("start", "end")
     @classmethod
-    def _utc(cls, v: datetime) -> datetime:
-        return utc(v)
+    def _utc(cls, v: datetime | None) -> datetime | None:
+        return utc(v) if v is not None else None
 
     @model_validator(mode="after")
     def _span(self) -> GetBarsArgs:
+        if (self.start is None) != (self.end is None):
+            raise ValueError("give both start and end, or neither for the latest bars")
+        if self.start is None or self.end is None:
+            return self
         if self.end <= self.start:
             raise ValueError("end must be after start")
         if self.end - self.start > MAX_BAR_SPAN:
@@ -249,7 +256,13 @@ class DeskTools:
     def get_bars(self, a: GetBarsArgs) -> dict[str, Any]:
         """Bars in the window, newest last, capped at ``limit``."""
         src: BarSource = _need(self.deps.bar_source, "get_bars", "bar source")
-        bars = src.bars(a.start, a.end)
+        if a.start is None or a.end is None:
+            latest = getattr(src, "latest", None)
+            if latest is None:
+                raise IlqsError(ErrorCode.E_TOOL_FAILED, "this bar source needs start and end")
+            bars = list(latest(a.limit))
+        else:
+            bars = src.bars(a.start, a.end)
         kept = bars[-a.limit :]
         return {
             "count": len(kept),
@@ -459,7 +472,11 @@ class DeskTools:
 
 
 TOOL_DESCRIPTIONS: dict[str, tuple[str, type[BaseModel]]] = {
-    "get_bars": ("Get 1-minute MNQ bars (UTC) between start and end.", GetBarsArgs),
+    "get_bars": (
+        "Get 1-minute MNQ bars (UTC) between start and end, or the latest bars if both "
+        "are left out.",
+        GetBarsArgs,
+    ),
     "get_indicators": (
         "Get backward-only indicators (EMA, ATR, VWAP, RSI, ...) as of a time.",
         GetIndicatorsArgs,

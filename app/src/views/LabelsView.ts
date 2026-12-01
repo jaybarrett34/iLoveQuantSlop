@@ -1,15 +1,20 @@
 /**
- * Labels tab, built for a non-technical rater. Two sub-tabs:
+ * Labels tab, built for a non-technical rater: one trade review on the left, five 1 to 5
+ * scales on the right with the rubric anchors from the API, a note, Save and next, and
+ * progress.
  *
- * - Review scores: one trade review on the left, five 1 to 5 scales on the right with the
- *   rubric anchors from the API, a note, Save and next, and progress.
- * - Research questions: question text plus a checkbox list of research notes.
+ * This is the human-feedback collection half of an RLHF loop: the scores are preference
+ * data on the trade-review agent's output. Nothing here trains a reward model.
+ *
+ * "Generate reviews to rate" fills the queue: POST /reviews/generate replays a strategy
+ * and reviews its trades, either with a fixed template (instant, marked stub/template so
+ * it never counts as model output) or with the selected model.
  *
  * Every save writes one row through POST /labels/{set}; Export writes the summary file.
  */
 
 import type { Ctx } from "../app/context";
-import type { NoteRef, ReviewToScore, RubricDimension, ScoreKey } from "../api/types";
+import type { ReviewToScore, RubricDimension, ScoreKey } from "../api/types";
 import { button, h, replace } from "../lib/dom";
 import { words } from "../lib/format";
 
@@ -259,157 +264,12 @@ class ReviewScoresTab {
   }
 }
 
-class ResearchQuestionsTab {
-  readonly el: HTMLElement;
-  private readonly question: HTMLTextAreaElement;
-  private readonly notesHost: HTMLElement;
-  private readonly progress: HTMLElement;
-  private readonly msg: HTMLElement;
-  private readonly saved: HTMLElement;
-  private ids: string[] = [];
-
-  constructor(
-    private readonly ctx: Ctx,
-    private readonly rater: () => string,
-  ) {
-    this.question = h("textarea", {
-      class: "input",
-      attrs: { rows: 3, placeholder: "A question a trader would ask the research notes" },
-      aria: { label: "Question" },
-    });
-    this.notesHost = h("div", {
-      class: "notes-list",
-      role: "group",
-      aria: { label: "Relevant notes" },
-    });
-    this.progress = h("span", {
-      class: "mono progress",
-      role: "status",
-      aria: { label: "Question progress" },
-    });
-    this.msg = h("div", { class: "form-msg", role: "status" });
-    this.saved = h("ol", { class: "saved-qs", aria: { label: "Saved questions" } });
-    this.el = h(
-      "div",
-      { class: "labels-split" },
-      h(
-        "section",
-        { class: "panel labels-left", data: { panel: "question" }, aria: { label: "Question" } },
-        h(
-          "div",
-          { class: "panel-head" },
-          h("span", { class: "panel-title", text: "Question" }),
-          this.progress,
-        ),
-        h(
-          "div",
-          { class: "q-body" },
-          h("label", { class: "field" }, h("span", { text: "Question text" }), this.question),
-          h("h4", { class: "review-h", text: "Saved" }),
-          this.saved,
-        ),
-        h(
-          "div",
-          { class: "scores-foot" },
-          button("Save question", () => void this.save(), "primary"),
-          this.msg,
-        ),
-      ),
-      h(
-        "section",
-        { class: "panel labels-right", data: { panel: "notes" }, aria: { label: "Notes" } },
-        h(
-          "div",
-          { class: "panel-head" },
-          h("span", { class: "panel-title", text: "Notes that answer it" }),
-        ),
-        this.notesHost,
-      ),
-    );
-  }
-
-  async load(): Promise<void> {
-    const [notes, rows] = await Promise.all([
-      this.ctx.api.notes(),
-      this.ctx.api.labels("rag_questions"),
-    ]);
-    this.renderNotes(notes);
-    this.ids = rows.rows.map((r) => r.question_id ?? r.id ?? "").filter(Boolean);
-    replace(this.saved, ...rows.rows.map((r) => h("li", { text: r.question ?? "" })));
-    this.progressText();
-  }
-
-  private renderNotes(notes: NoteRef[] | null): void {
-    if (!notes) {
-      replace(
-        this.notesHost,
-        h("p", { class: "form-error", text: "The note list is not available from this backend." }),
-      );
-      return;
-    }
-    replace(
-      this.notesHost,
-      ...notes.map((n) =>
-        h(
-          "label",
-          { class: "note-check" },
-          h("input", { attrs: { type: "checkbox", value: n.id } }),
-          h("span", { text: n.title.replace(/\s*\u2014\s*/g, ": ") }),
-          h("span", { class: "muted mono", text: n.id }),
-        ),
-      ),
-    );
-  }
-
-  private progressText(): void {
-    this.progress.textContent = `${this.ids.length} of ${TARGET} written`;
-  }
-
-  private nextId(): string {
-    let i = this.ids.length + 1;
-    const fmt = (n: number) => `q${String(n).padStart(3, "0")}`;
-    while (this.ids.includes(fmt(i))) i++;
-    return fmt(i);
-  }
-
-  private async save(): Promise<void> {
-    const text = this.question.value.replace(/\s+/g, " ").trim();
-    const picked = [...this.notesHost.querySelectorAll<HTMLInputElement>("input:checked")].map(
-      (c) => c.value,
-    );
-    if (text.length < 10) {
-      this.msg.textContent = "Write a question of at least 10 characters.";
-      return;
-    }
-    if (!picked.length) {
-      this.msg.textContent = "Tick at least one note.";
-      return;
-    }
-    const id = this.nextId();
-    try {
-      await this.ctx.api.saveLabel("rag_questions", {
-        id,
-        question_id: id,
-        question: text,
-        relevant_note_ids: picked.join(";"),
-        rater: this.rater(),
-      });
-      this.ids.push(id);
-      this.saved.appendChild(h("li", { text }));
-      this.question.value = "";
-      for (const c of this.notesHost.querySelectorAll<HTMLInputElement>("input:checked"))
-        c.checked = false;
-      this.msg.textContent = `Saved ${id}`;
-      this.progressText();
-    } catch (err) {
-      this.msg.textContent = `Not saved: ${(err as Error).message}`;
-    }
-  }
-}
-
 export class LabelsView {
   readonly el: HTMLElement;
   private readonly raterInput: HTMLInputElement;
+  private readonly scores: ReviewScoresTab;
+  private readonly genMode: HTMLSelectElement;
+  private readonly genBtn: HTMLButtonElement;
 
   constructor(private readonly ctx: Ctx) {
     this.raterInput = h("input", {
@@ -420,31 +280,14 @@ export class LabelsView {
     this.raterInput.addEventListener("change", () => localStorage.setItem(RATER_KEY, this.rater()));
     const rater = () => this.rater();
     const scores = new ReviewScoresTab(ctx, rater);
-    const questions = new ResearchQuestionsTab(ctx, rater);
-    const panes = { scores: scores.el, questions: questions.el };
-    const strip = h("div", { class: "subtabs", role: "tablist", aria: { label: "Label sets" } });
-    const tabs = (
-      [
-        ["scores", "Review scores"],
-        ["questions", "Research questions"],
-      ] as const
-    ).map(([id, label]) => {
-      const b = h("button", {
-        class: "tab",
-        role: "tab",
-        text: label,
-        attrs: { type: "button" },
-        aria: { selected: String(id === "scores") },
-      });
-      b.addEventListener("click", () => {
-        for (const t of tabs) t.setAttribute("aria-selected", String(t === b));
-        panes.scores.hidden = id !== "scores";
-        panes.questions.hidden = id !== "questions";
-      });
-      strip.appendChild(b);
-      return b;
-    });
-    panes.questions.hidden = true;
+    this.scores = scores;
+    this.genMode = h(
+      "select",
+      { class: "select", aria: { label: "Review writer" } },
+      h("option", { text: "Template (instant)", attrs: { value: "stub" } }),
+      h("option", { text: "Selected model", attrs: { value: "model" } }),
+    );
+    this.genBtn = button("Generate reviews to rate", () => void this.generate(), "primary");
 
     this.el = h(
       "div",
@@ -453,8 +296,10 @@ export class LabelsView {
         "div",
         { class: "view-head" },
         h("h2", { class: "view-title", text: "Labels" }),
-        strip,
+        h("span", { class: "muted", text: "Human feedback on the review agent" }),
         h("span", { class: "spacer" }),
+        this.genMode,
+        this.genBtn,
         h(
           "label",
           { class: "rater-field" },
@@ -463,16 +308,36 @@ export class LabelsView {
         ),
         button("Export", () => void this.exportAll(), "secondary"),
       ),
-      h("div", { class: "labels-panes" }, scores.el, questions.el),
+      h("div", { class: "labels-panes" }, scores.el),
     );
     ctx.whenUp(() => {
       scores
         .load()
         .catch((err: Error) => ctx.toast(`Labels did not load: ${err.message}`, "error"));
-      questions
-        .load()
-        .catch((err: Error) => ctx.toast(`Questions did not load: ${err.message}`, "error"));
     });
+  }
+
+  private async generate(): Promise<void> {
+    const stub = this.genMode.value === "stub";
+    this.genBtn.disabled = true;
+    this.genBtn.textContent = stub ? "Generating" : "Reviewing trades (one model call each)";
+    try {
+      const res = await this.ctx.api.generateReviews({
+        count: 5,
+        stub,
+        model: stub ? null : this.ctx.model.get(),
+        strategy: this.ctx.activeStrategy.get() ?? "trend_pullback",
+      });
+      await this.scores.load();
+      this.ctx.toast(
+        `Queued ${res.added} reviews (${res.produced_by}). ${res.total} in the queue.`,
+      );
+    } catch (err) {
+      this.ctx.toast(`No reviews generated: ${(err as Error).message}`, "error");
+    } finally {
+      this.genBtn.disabled = false;
+      this.genBtn.textContent = "Generate reviews to rate";
+    }
   }
 
   private rater(): string {

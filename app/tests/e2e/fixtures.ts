@@ -90,6 +90,8 @@ export const test = base.extend<Fixtures>({
         : mock;
     const env: Record<string, string> = {
       ILQS_PROVIDER: "fake",
+      // The app paces simulated bars in real time (60 s); tests need them fast.
+      ILQS_SYNTHETIC_BAR_SECONDS: "1",
       ILQS_STRATEGIES_DIR: path.join(dataDir, "strategies"),
       ILQS_LABELS_DIR: path.join(dataDir, "labels"),
       ILQS_RESULTS_DIR: path.join(dataDir, "results"),
@@ -162,7 +164,7 @@ export function tab(page: Page, name: string): Locator {
 }
 
 export function assistant(page: Page): Locator {
-  return page.getByRole("complementary", { name: "Assistant" });
+  return page.getByRole("complementary", { name: "Assistant", exact: true });
 }
 
 export function liveOrders(page: Page): Locator {

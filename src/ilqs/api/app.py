@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ilqs.api.context import AppContext
-from ilqs.api.routes import backtest, chat, content, desk
+from ilqs.api.routes import backtest, chat, content, desk, voice
 from ilqs.api.schemas import ErrorBody
 from ilqs.api.services import Services, build_services
 from ilqs.core.errors import ErrorCode, IlqsError
@@ -87,7 +87,7 @@ def create_app(
         name = Path(str(e)).stem
         return error_response(IlqsError(ErrorCode.E_DATA_MISSING, "not found", name=name))
 
-    for module in (desk, chat, backtest, content):
+    for module in (desk, chat, backtest, content, voice):
         app.include_router(module.router)
     return app
 

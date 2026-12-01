@@ -1,8 +1,12 @@
 /**
- * Assistant panel (right side of the Desk), Copilot-like: model pill, settings gear,
- * message list with inline cards, two suggested prompts, a three-line composer, the
- * active strategy and the auto-approve switch. Implements BacktestSink so backtest
- * fills and summaries land in the conversation.
+ * Assistant panel. The Desk gets the full panel (strategy pick, auto-approve, backtest
+ * cards); Strategies, Results and Journal get a compact one scoped to that tab.
+ *
+ * Each turn goes over WS /ws/chat with the chart context (timeframe, EMAs) and the scope.
+ * While it runs, the spinner shows the backend's progress (thinking, which tool). The
+ * reply text is revealed progressively on arrival: the Claude CLI returns it whole, so
+ * this is a client-side reveal, not token streaming. Messages typed while a turn runs
+ * wait in a queue (removable) and go out in order.
  */
 
 import type { Ctx } from "../app/context";
@@ -11,7 +15,9 @@ import type {
   BacktestStartPayload,
   BacktestStats,
   ChatMessage,
+  ChatProgress,
   ChatReply,
+  ChatScope,
   ConfirmStrategyAction,
   Fill,
   MonteCarloSummary,
@@ -23,24 +29,99 @@ import type { BacktestSink } from "../desk/BacktestPlayer";
 import { Switch, button, h, iconButton, replace } from "../lib/dom";
 import { FillsCard, TicketCard, card, errorText, signalCard, summaryCard } from "./cards";
 import { ModelPicker } from "./ModelPicker";
+import { reveal, spinnerLogo } from "./motion";
+import { Recorder, blobToB64 } from "../voice/audio";
+import { HandsFree } from "../voice/HandsFree";
+
+const MIC =
+  "M8 1.5a2.3 2.3 0 00-2.3 2.3v4.1a2.3 2.3 0 004.6 0V3.8A2.3 2.3 0 008 1.5zM3.9 7.4a.6.6 0 011.2 0 2.9 2.9 0 005.8 0 .6.6 0 011.2 0 4.1 4.1 0 01-3.5 4.05V13h1.6a.6.6 0 010 1.2H5.8a.6.6 0 010-1.2h1.6v-1.55A4.1 4.1 0 013.9 7.4z";
+const WAVE =
+  "M2 7h1.2v2H2zM4.4 5h1.2v6H4.4zM6.8 2.5H8v11H6.8zM9.2 4.5h1.2v7H9.2zM11.6 6h1.2v4h-1.2zM14 7.2h-1v1.6h1z";
 
 const GEAR =
   "M9.3 1l.3 1.8c.4.1.8.3 1.1.5l1.5-1 1.6 1.6-1 1.5c.2.3.4.7.5 1.1l1.8.3v2.3l-1.8.3c-.1.4-.3.8-.5 1.1l1 1.5-1.6 1.6-1.5-1c-.3.2-.7.4-1.1.5L9.3 15H7l-.3-1.8c-.4-.1-.8-.3-1.1-.5l-1.5 1-1.6-1.6 1-1.5c-.2-.3-.4-.7-.5-1.1L1 9.2V6.9l1.8-.3c.1-.4.3-.8.5-1.1l-1-1.5 1.6-1.6 1.5 1c.3-.2.7-.4 1.1-.5L7 1h2.3zM8.2 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z";
 
+interface ScopeCopy {
+  title: string;
+  intro: string;
+  placeholder: string;
+  chips: [string, (c: ChatPanel) => string][];
+}
+
+const SCOPES: Record<ChatScope, ScopeCopy> = {
+  desk: {
+    title: "Assistant",
+    intro:
+      "I read the MNQ chart, draft bracket limit orders for you to approve, and replay strategies on prior data or Monte Carlo sessions. Statistics come from code, not from me.",
+    placeholder: "Ask about the chart, a strategy, or an order",
+    chips: [
+      ["Read the chart", () => "Read the last 30 bars and the EMAs. Any setup?"],
+      ["Replay a strategy", (c) => `Replay ${c.strategy} on prior data`],
+      ["Run Monte Carlo", (c) => `Run Monte Carlo on ${c.strategy}`],
+    ],
+  },
+  strategies: {
+    title: "Strategy assistant",
+    intro: "I compare, explain and backtest the saved strategies. I draft no orders here.",
+    placeholder: "Ask about a strategy or propose a new one",
+    chips: [
+      ["Compare strategies", () => "Compare the saved strategies in one line each."],
+      ["Backtest selected", (c) => `Replay ${c.strategy} on prior data`],
+    ],
+  },
+  results: {
+    title: "Results assistant",
+    intro: "I explain the saved results in plain words and suggest the next test.",
+    placeholder: "Ask what a result means",
+    chips: [["Explain the results", () => "Explain the saved results in plain words."]],
+  },
+  journal: {
+    title: "Journal assistant",
+    intro:
+      "I review this session's orders, fills and desk events: what happened and what to repeat.",
+    placeholder: "Ask about today's trades",
+    chips: [["Review my session", () => "Review this session's fills and desk events."]],
+  },
+};
+
+const STAGE_TEXT: Record<ChatProgress["stage"], (p: ChatProgress) => string> = {
+  thinking: (p) => (p.step > 1 ? "Reading the results" : "Thinking"),
+  tool_start: (p) => `Running ${(p.name ?? "tool").replaceAll("_", " ")}`,
+  tool_done: (p) => `${(p.name ?? "tool").replaceAll("_", " ")} ${p.ok ? "done" : "failed"}`,
+};
+
+export interface ChatPanelOptions {
+  scope?: ChatScope;
+  compact?: boolean;
+}
+
 export class ChatPanel implements BacktestSink {
   readonly el: HTMLElement;
+  readonly scope: ChatScope;
   private readonly log: HTMLElement;
   private readonly input: HTMLTextAreaElement;
   private readonly sendBtn: HTMLButtonElement;
+  private readonly queueEl: HTMLElement;
   private readonly strategySelect: HTMLSelectElement;
   private readonly auto: Switch;
   private readonly settings: SettingsDialog;
   private readonly history: ChatMessage[] = [];
+  private readonly queue: string[] = [];
   private fills: FillsCard | null = null;
   private btStrategy = "";
   private busy = false;
+  private readonly micBtn: HTMLButtonElement;
+  private readonly hfBtn: HTMLButtonElement | null;
+  private readonly dictation = new Recorder();
+  private handsFree: HandsFree | null = null;
 
-  constructor(private readonly ctx: Ctx) {
+  constructor(
+    private readonly ctx: Ctx,
+    opts: ChatPanelOptions = {},
+  ) {
+    this.scope = opts.scope ?? "desk";
+    const copy = SCOPES[this.scope];
+    const compact = opts.compact ?? this.scope !== "desk";
     const picker = new ModelPicker(ctx);
     this.settings = new SettingsDialog(ctx);
     const gear = iconButton("Settings", GEAR, () => this.settings.show());
@@ -48,24 +129,30 @@ export class ChatPanel implements BacktestSink {
     this.log = h("div", {
       class: "chat-log",
       role: "log",
-      aria: { label: "Conversation", live: "polite" },
+      aria: { label: `${copy.title} conversation`, live: "polite" },
     });
     this.input = h("textarea", {
       class: "input composer-input",
-      attrs: {
-        rows: 3,
-        placeholder: "Ask about the chart, a strategy, or an order",
-        spellcheck: "false",
-      },
-      aria: { label: "Message the assistant" },
+      attrs: { rows: compact ? 2 : 3, placeholder: copy.placeholder, spellcheck: "false" },
+      aria: { label: `Message the ${copy.title.toLowerCase()}` },
     });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        void this.send();
+        this.submit();
       }
     });
-    this.sendBtn = button("Send", () => void this.send(), "primary", { class: "send-btn" });
+    this.sendBtn = button("Send", () => this.submit(), "primary", { class: "send-btn" });
+    this.micBtn = iconButton("Dictate", MIC, () => void this.dictate());
+    this.micBtn.classList.add("mic-btn");
+    this.micBtn.setAttribute("aria-pressed", "false");
+    this.hfBtn = compact ? null : iconButton("Hands-free voice", WAVE, () => this.startHandsFree());
+    this.hfBtn?.classList.add("hf-btn");
+    this.queueEl = h("div", {
+      class: "chat-queue",
+      aria: { label: "Queued messages" },
+      hidden: true,
+    });
 
     this.strategySelect = h("select", { class: "select", aria: { label: "Active strategy" } });
     this.strategySelect.addEventListener("change", () =>
@@ -79,21 +166,22 @@ export class ChatPanel implements BacktestSink {
     const chips = h(
       "div",
       { class: "chips", aria: { label: "Suggested prompts" }, role: "group" },
-      button("Replay a strategy", () => void this.send(this.prompt("replay")), "secondary", {
-        class: "chip",
-      }),
-      button("Run Monte Carlo", () => void this.send(this.prompt("mc")), "secondary", {
-        class: "chip",
-      }),
+      ...copy.chips.map(([label, text]) =>
+        button(label, () => this.submit(text(this)), "secondary", { class: "chip" }),
+      ),
     );
 
     this.el = h(
       "aside",
-      { class: "chat-panel panel", data: { panel: "chat" }, aria: { label: "Assistant" } },
+      {
+        class: `chat-panel panel ${compact ? "chat-compact" : ""}`.trim(),
+        data: { panel: this.scope === "desk" ? "chat" : `chat-${this.scope}`, scope: this.scope },
+        aria: { label: copy.title },
+      },
       h(
         "div",
         { class: "chat-head" },
-        h("span", { class: "chat-title", text: "Assistant" }),
+        h("span", { class: "chat-title", text: copy.title }),
         picker.el,
         h("span", { class: "spacer" }),
         gear,
@@ -103,30 +191,99 @@ export class ChatPanel implements BacktestSink {
         "div",
         { class: "composer" },
         chips,
-        h("div", { class: "composer-box" }, this.input, this.sendBtn),
+        this.queueEl,
         h(
           "div",
-          { class: "composer-foot" },
-          h(
-            "label",
-            { class: "strategy-pick" },
-            h("span", { class: "muted", text: "Strategy" }),
-            this.strategySelect,
-          ),
-          this.auto.el,
+          { class: "composer-box" },
+          this.input,
+          h("div", { class: "composer-actions" }, this.micBtn, this.hfBtn, this.sendBtn),
         ),
+        compact
+          ? null
+          : h(
+              "div",
+              { class: "composer-foot" },
+              h(
+                "label",
+                { class: "strategy-pick" },
+                h("span", { class: "muted", text: "Strategy" }),
+                this.strategySelect,
+              ),
+              this.auto.el,
+            ),
       ),
     );
 
-    this.say(
-      "assistant",
-      "I read the MNQ chart, draft bracket limit orders for you to approve, and replay strategies on prior data or Monte Carlo sessions. Statistics come from code, not from me.",
+    this.say("assistant", copy.intro);
+    ctx.whenUp(() => void this.checkVoice());
+    if (!compact) {
+      ctx.whenUp(() => void this.loadStrategies());
+      ctx.bus.on("strategies-changed", (name) => void this.loadStrategies(name));
+      ctx.activeStrategy.subscribe((s) => {
+        if (s && this.strategySelect.value !== s) this.strategySelect.value = s;
+      });
+    }
+  }
+
+  get strategy(): string {
+    return this.ctx.activeStrategy.get() ?? "trend_pullback";
+  }
+
+  /** The composer, so voice dictation can write into it. */
+  get composer(): HTMLTextAreaElement {
+    return this.input;
+  }
+
+  // ── voice ─────────────────────────────────────────────────────────────────
+
+  private async checkVoice(): Promise<void> {
+    const ok = await this.ctx.api.voiceStatus().then(
+      (v) => v.available,
+      () => false,
     );
-    ctx.whenUp(() => void this.loadStrategies());
-    ctx.bus.on("strategies-changed", (name) => void this.loadStrategies(name));
-    ctx.activeStrategy.subscribe((s) => {
-      if (s && this.strategySelect.value !== s) this.strategySelect.value = s;
-    });
+    const why = ok ? "" : " (add GEMINI_API_KEYS to .env, then restart the backend)";
+    for (const b of [this.micBtn, this.hfBtn]) {
+      if (!b) continue;
+      b.disabled = !ok;
+      b.title = `${b.getAttribute("aria-label") ?? ""}${why}`;
+    }
+  }
+
+  /** Click to start talking, click again to stop; the words land in the composer. */
+  private async dictate(): Promise<void> {
+    if (this.dictation.recording) {
+      this.dictation.stop();
+      return;
+    }
+    this.micBtn.setAttribute("aria-pressed", "true");
+    try {
+      const clip = await this.dictation.record({ maxMs: 60_000 });
+      this.micBtn.setAttribute("aria-pressed", "false");
+      this.micBtn.dataset.busy = "true";
+      const { text } = await this.ctx.api.transcribe(await blobToB64(clip.blob), clip.mime);
+      if (text) {
+        const cur = this.input.value.trim();
+        this.input.value = cur ? `${cur} ${text}` : text;
+        this.input.focus();
+      }
+    } catch (err) {
+      this.ctx.toast(`Dictation failed: ${(err as Error).message}`, "error");
+    } finally {
+      this.micBtn.setAttribute("aria-pressed", "false");
+      delete this.micBtn.dataset.busy;
+      this.dictation.close();
+    }
+  }
+
+  private startHandsFree(): void {
+    if (!this.handsFree) {
+      this.handsFree = new HandsFree(this.ctx, { send: (t) => this.send(t) }, () =>
+        this.el.classList.remove("hf-on"),
+      );
+      this.el.appendChild(this.handsFree.el);
+    }
+    this.el.classList.add("hf-on");
+    this.handsFree.start();
   }
 
   // ── BacktestSink ──────────────────────────────────────────────────────────
@@ -153,47 +310,105 @@ export class ChatPanel implements BacktestSink {
 
   // ── conversation ──────────────────────────────────────────────────────────
 
-  private prompt(kind: "replay" | "mc"): string {
-    const s = this.ctx.activeStrategy.get() ?? "trend_pullback";
-    return kind === "replay" ? `Replay ${s} on prior data` : `Run Monte Carlo on ${s}`;
-  }
-
-  async send(text = this.input.value.trim()): Promise<void> {
-    if (!text || this.busy) return;
+  /** Send now, or queue behind the running turn. */
+  submit(text = this.input.value.trim()): void {
+    if (!text) return;
     if (text === this.input.value.trim()) this.input.value = "";
-    this.busy = true;
-    this.sendBtn.disabled = true;
-    this.say("user", text);
-    const pending = h("div", { class: "msg msg-assistant msg-pending", text: "Working" });
-    this.append(pending);
-    try {
-      const turn = await this.ctx.api.chat({
-        text,
-        model: this.ctx.model.get(),
-        history: this.history.slice(-20),
-      });
-      this.history.push({ role: "user", content: text });
-      this.renderTurn(turn);
-    } catch (err) {
-      this.say("assistant", `The assistant could not answer: ${(err as Error).message}`, "error");
-    } finally {
-      pending.remove();
-      this.busy = false;
-      this.sendBtn.disabled = false;
+    if (this.busy) {
+      this.queue.push(text);
+      this.renderQueue();
+      return;
     }
+    void this.send(text);
   }
 
-  private renderTurn(turn: ChatReply): void {
-    for (const m of turn.messages) {
-      if (m.role !== "assistant" || !m.content) continue;
-      this.say("assistant", m.content);
-      this.history.push(m);
+  private renderQueue(): void {
+    this.queueEl.hidden = this.queue.length === 0;
+    replace(
+      this.queueEl,
+      ...this.queue.map((q, i) =>
+        h(
+          "div",
+          { class: "queued" },
+          h("span", { class: "queued-label muted", text: i === 0 ? "Next" : `+${i}` }),
+          h("span", { class: "queued-text", text: q }),
+          button(
+            "×",
+            () => {
+              this.queue.splice(i, 1);
+              this.renderQueue();
+            },
+            "ghost",
+            { class: "queued-x", aria: { label: "Remove queued message" } },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /** One turn. Resolves with the assistant's reply text (for hands-free voice). */
+  async send(text: string): Promise<string> {
+    this.busy = true;
+    this.say("user", text);
+    const status = h("span", { class: "pending-text", text: "Thinking" });
+    const pending = h(
+      "div",
+      { class: "msg msg-assistant msg-pending", role: "status" },
+      spinnerLogo(),
+      status,
+    );
+    this.append(pending);
+    let reply: string;
+    try {
+      const turn = await this.ctx.api.chatStream(
+        {
+          text,
+          model: this.ctx.model.get(),
+          history: this.history.slice(-20),
+          scope: this.scope,
+          strategy: this.ctx.activeStrategy.get(),
+          chart: this.ctx.chart.get(),
+        },
+        (p) => {
+          status.textContent = STAGE_TEXT[p.stage](p);
+          this.ctx.bus.emit("chat-progress", status.textContent);
+        },
+      );
+      pending.remove();
+      this.history.push({ role: "user", content: text });
+      reply = await this.renderTurn(turn);
+    } catch (err) {
+      pending.remove();
+      reply = `The assistant could not answer: ${(err as Error).message}`;
+      this.say("assistant", reply, "error");
+    } finally {
+      this.busy = false;
+      const next = this.queue.shift();
+      this.renderQueue();
+      if (next) void this.send(next);
     }
+    return reply;
+  }
+
+  private async renderTurn(turn: ChatReply): Promise<string> {
     if (turn.tool_calls.length) {
       const names = turn.tool_calls.map((t) => `${t.name}${t.ok ? "" : " (failed)"}`);
       this.append(h("div", { class: "tool-line quiet", text: `Tools: ${names.join(", ")}` }));
     }
+    const said: string[] = [];
+    const reveals: Promise<void>[] = [];
+    for (const m of turn.messages) {
+      if (m.role !== "assistant" || !m.content) continue;
+      const el = this.say("assistant", "");
+      reveals.push(reveal(el, m.content, () => this.scroll()));
+      this.history.push(m);
+      said.push(m.content);
+    }
+    // Cards (tickets especially) render at once: a limit drafted at the last price must
+    // not wait for the text animation while the market moves.
     for (const a of turn.ui_actions) this.renderAction(a);
+    await Promise.all(reveals);
+    return said.join("\n\n");
   }
 
   private renderAction(a: UiAction): void {
@@ -233,8 +448,14 @@ export class ChatPanel implements BacktestSink {
     );
   }
 
-  private say(role: "user" | "assistant", text: string, tone: "normal" | "error" = "normal"): void {
-    this.append(h("div", { class: `msg msg-${role}`, data: { tone }, text }));
+  private say(
+    role: "user" | "assistant",
+    text: string,
+    tone: "normal" | "error" = "normal",
+  ): HTMLElement {
+    const el = h("div", { class: `msg msg-${role}`, data: { tone }, text });
+    this.append(el);
+    return el;
   }
 
   private append(el: HTMLElement): void {

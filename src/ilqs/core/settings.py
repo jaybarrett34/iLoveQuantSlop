@@ -33,6 +33,19 @@ class Settings(BaseSettings):
     claude_bin: str = "claude"  # ILQS_CLAUDE_BIN; bare name (searched) or full path
     gemini_model: str = "gemini-3-flash-preview"
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
+    # Voice (dictation and hands-free): a rotating pool, GEMINI_API_KEYS="k1,k2,...", merged
+    # with GEMINI_API_KEY. 429 cools a key down; 401/403 disables it for the process.
+    gemini_api_keys: str | None = Field(default=None, alias="GEMINI_API_KEYS")
+    gemini_key_cooldown_s: float = 60.0
+    voice_stt_model: str = "gemini-2.5-flash"
+    voice_tts_model: str = "gemini-2.5-flash-preview-tts"
+    voice_tts_voice: str = "Kore"
+
+    @property
+    def voice_keys(self) -> list[str]:
+        """Every Gemini key for voice, in order, without duplicates or blanks."""
+        raw = [*(self.gemini_api_keys or "").split(","), self.gemini_api_key or ""]
+        return list(dict.fromkeys(k.strip() for k in raw if k and k.strip()))
 
     api_host: str = "127.0.0.1"
     api_port: int = 8765
@@ -43,6 +56,14 @@ class Settings(BaseSettings):
     tsx_key: str | None = Field(default=None, alias="TSX_KEY")
     tsx_keychain_service: str | None = Field(default=None, alias="TSX_KEYCHAIN_SERVICE")
     tsx_account: str | None = Field(default=None, alias="TSX_ACCOUNT")
+
+    # Practice (sim broker) only: auto-approve may release a guardrail-passing ticket without a
+    # fitted calibrator, up to practice_auto_max_per_day. A live broker always uses the strict
+    # policy below. ILQS_PRACTICE_RELAXED_AUTO=0 makes practice strict too.
+    practice_relaxed_auto: bool = True
+    practice_auto_max_per_day: int = 50
+    # Seconds between bars of the simulated feed (60 = real time). ILQS_SYNTHETIC_BAR_SECONDS.
+    synthetic_bar_seconds: float = 60.0
 
     auto_approve_min_conf: float = 0.60
     auto_approve_max_per_day: int = 3

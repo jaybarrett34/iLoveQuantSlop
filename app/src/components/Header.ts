@@ -2,6 +2,7 @@
 
 import type { Ctx, TabId } from "../app/context";
 import { button, h } from "../lib/dom";
+import { ConnectionsDialog } from "./ConnectionsDialog";
 
 export const TABS: readonly { id: TabId; label: string }[] = [
   { id: "desk", label: "Desk" },
@@ -47,6 +48,17 @@ export class Header {
       chip.dataset.kind = a?.kind ?? "none";
     });
 
+    const conns = new ConnectionsDialog(ctx);
+    const connBtn = button("Connections", () => conns.show(), "ghost", {
+      class: "conn-btn",
+      aria: { label: "Connections" },
+    });
+    const modeChip = h("span", { class: "mode-chip", aria: { label: "Trading mode" } });
+    ctx.liveBroker.subscribe((live) => {
+      modeChip.textContent = live ? "LIVE" : "PRACTICE";
+      modeChip.dataset.mode = live ? "live" : "practice";
+    });
+
     this.el = h(
       "header",
       { class: "app-header" },
@@ -56,7 +68,9 @@ export class Header {
         "div",
         { class: "header-right" },
         h("span", { class: "conn" }, dot, dotLabel),
+        modeChip,
         chip,
+        connBtn,
         button("About", onAbout, "ghost", { aria: { label: "About" } }),
       ),
     );

@@ -28,6 +28,8 @@ export interface IlqsBridge {
   onBackendStatus(fn: (s: BackendStatus) => void): () => void;
   restartBackend(): Promise<BackendStatus>;
   openExternal(url: string): Promise<void>;
+  /** Opens Terminal for a hidden-key ProjectX connect or the Claude CLI login. Desktop only. */
+  openTerminal?(task: "projectx" | "claude-login"): Promise<void>;
   onMenu(fn: (item: "about" | "settings") => void): () => void;
 }
 

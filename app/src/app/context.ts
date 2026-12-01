@@ -8,6 +8,8 @@ import type { JsonSocket } from "../api/socket";
 import type {
   BacktestAction,
   Bar,
+  ChartContext,
+  ConnectionsResponse,
   ConfirmStrategyAction,
   DeskState,
   Fill,
@@ -40,6 +42,10 @@ export type AppEvents = {
   "strategies-changed": string | null;
   toast: { text: string; tone?: "info" | "error" };
   "live-bar": Bar;
+  /** A price the trader clicked on the chart, for the order ticket's limit. */
+  "chart-price": number;
+  /** The running chat turn's status line (thinking, running a tool). */
+  "chat-progress": string;
 };
 
 export class Ctx {
@@ -51,6 +57,13 @@ export class Ctx {
   /** The backend's active provider from /health ("fake" means scripted offline replies). */
   readonly provider = new Store<string | null>(null);
   readonly offline = new Store<boolean>(false);
+  /** True only when a ProjectX account is connected and order sending is on. */
+  readonly liveBroker = new Store<boolean>(false);
+  /** The market feed's implementation name from /health (e.g. SyntheticMarketFeed). */
+  readonly feed = new Store<string>("");
+  /** What the chart shows; sent with every chat turn so the model reads the same picture. */
+  readonly chart = new Store<Required<ChartContext>>({ timeframe: "1m", emas: [9, 20, 50] });
+  readonly connections = new Store<ConnectionsResponse | null>(null);
   readonly bus = new Emitter<AppEvents>();
 
   constructor(
@@ -73,6 +86,21 @@ export class Ctx {
     } catch {
       /* the health loop reports outages */
     }
+  }
+
+  /** Re-read GET /connections (after a connect or disconnect). */
+  async refreshConnections(): Promise<ConnectionsResponse | null> {
+    try {
+      const c = await this.api.connections();
+      this.connections.set(c);
+      return c;
+    } catch {
+      return null;
+    }
+  }
+
+  get synthetic(): boolean {
+    return this.feed.get().startsWith("Synthetic");
   }
 
   /** Run once when the backend first answers /health. */
@@ -118,6 +146,9 @@ export class BackendLink {
     try {
       const h = await this.ctx.api.health();
       if (this.ctx.provider.get() !== h.provider) this.ctx.provider.set(h.provider);
+      if (this.ctx.liveBroker.get() !== h.live_broker) this.ctx.liveBroker.set(h.live_broker);
+      const feed = h.components?.market ?? "";
+      if (this.ctx.feed.get() !== feed) this.ctx.feed.set(feed);
       if (prev.phase !== "up") {
         const detail = Object.entries(h.components ?? {})
           .map(([k, v]) => `${k}: ${v}`)
@@ -125,6 +156,7 @@ export class BackendLink {
         this.ctx.conn.set({ phase: "up", detail });
         this.openSocket();
         void this.ctx.refreshDesk();
+        void this.ctx.refreshConnections();
       }
     } catch (err) {
       if (prev.phase !== "down") {

@@ -120,13 +120,16 @@ class LazyProjectXFeed:
 
 
 def projectx_broker(settings: Settings) -> ProjectXBroker | None:
-    """A ProjectX broker when credentials are set and offline mode is off, else None."""
-    if not (settings.tsx_user and settings.tsx_key) or settings.offline:
+    """A ProjectX broker when credentials exist (env or Keychain) and offline mode is off."""
+    if settings.offline:
         return None
-    client = ProjectXClient(
-        settings.tsx_user, settings.tsx_key, allow_execution=settings.allow_execution
-    )
-    return ProjectXBroker(client, settings.tsx_account)
+    from ilqs.broker.credentials import load
+
+    creds = load(settings)
+    if creds is None:
+        return None
+    client = ProjectXClient(creds.user, creds.key, allow_execution=settings.allow_execution)
+    return ProjectXBroker(client, creds.account)
 
 
 def history_source(settings: Settings, fake: bool) -> BarSource:
@@ -170,7 +173,9 @@ def build_services(
     broker = injected or (px if live else SimBroker(s))
     synthetic = bars if isinstance(bars, SyntheticBarSource) else SyntheticBarSource()
     market = overrides.pop("market", None) or (
-        LazyProjectXFeed(px, hooks) if px else SyntheticMarketFeed(synthetic)
+        LazyProjectXFeed(px, hooks)
+        if px
+        else SyntheticMarketFeed(synthetic, interval=s.synthetic_bar_seconds)
     )
     services = Services(
         settings=s,
