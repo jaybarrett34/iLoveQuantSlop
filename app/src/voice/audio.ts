@@ -125,9 +125,20 @@ export interface Playback {
   stop(): void;
 }
 
-/** Plays base64 16-bit little-endian mono PCM. */
+/** Plays base64 16-bit little-endian mono PCM (raw, or inside a WAV file). */
 export function playPcm(b64: string, sampleRate: number): Playback {
-  const raw = atob(b64);
+  let raw = atob(b64);
+  // Newer TTS models return a WAV file: read its rate and drop the 44-byte header.
+  if (raw.startsWith("RIFF") && raw.slice(8, 12) === "WAVE") {
+    const u32 = (i: number) =>
+      raw.charCodeAt(i) |
+      (raw.charCodeAt(i + 1) << 8) |
+      (raw.charCodeAt(i + 2) << 16) |
+      (raw.charCodeAt(i + 3) << 24);
+    sampleRate = u32(24) || sampleRate;
+    const data = raw.indexOf("data", 12);
+    raw = raw.slice(data >= 0 ? data + 8 : 44);
+  }
   const n = raw.length >> 1;
   const ctx = new AudioContext({ sampleRate });
   const buffer = ctx.createBuffer(1, Math.max(1, n), sampleRate);
