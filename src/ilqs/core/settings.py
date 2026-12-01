@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     gemini_api_keys: str | None = Field(default=None, alias="GEMINI_API_KEYS")
     gemini_key_cooldown_s: float = 60.0
     voice_stt_model: str = "gemini-2.5-flash"
-    voice_tts_model: str = "gemini-2.5-flash-preview-tts"
+    voice_tts_model: str = "gemini-3.8-flash-tts"  # 2.5-preview-tts 400s on short replies
     voice_tts_voice: str = "Kore"
 
     @property
