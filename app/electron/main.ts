@@ -3,7 +3,7 @@
  * child process (spawn, health check, restart on crash, kill on quit).
  *
  * Environment:
- *   ILQS_BACKEND_CMD   backend command line (default `ilqs serve`)
+ *   ILQS_BACKEND_CMD   backend command line (default `uv run ilqs serve`, falling back to `ilqs serve`)
  *   ILQS_BACKEND_URL   backend base URL (default http://127.0.0.1:8765)
  *   ILQS_BACKEND_CWD   working directory for the backend (default: the repo root)
  *   ILQS_USER_DATA     userData folder (tests use a temp folder)
@@ -15,7 +15,8 @@ import { BrowserWindow, Menu, app, ipcMain, shell } from "electron";
 import { BackendProcess } from "./backend";
 
 const BACKEND_URL = process.env.ILQS_BACKEND_URL ?? "http://127.0.0.1:8765";
-const BACKEND_CMD = process.env.ILQS_BACKEND_CMD ?? "ilqs serve";
+// `ilqs` lives in the project venv, so a GUI-launched app must go through uv; plain `ilqs` is the fallback.
+const BACKEND_CMD = process.env.ILQS_BACKEND_CMD ?? "uv run ilqs serve || ilqs serve";
 
 if (process.env.ILQS_USER_DATA) app.setPath("userData", process.env.ILQS_USER_DATA);
 
