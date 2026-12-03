@@ -35,8 +35,16 @@ export class BarBook {
 
   constructor(private readonly cap = 3000) {}
 
+  /** Replace history, keeping any live bars newer than its last bar. */
   load(bars: Bar[]): void {
-    this.bars = bars.slice(-this.cap);
+    const tail = bars.at(-1);
+    const end = tail ? Date.parse(tail.ts) : -Infinity;
+    const newer = this.bars.filter((b) => Date.parse(b.ts) > end);
+    this.bars = [...bars, ...newer].slice(-this.cap);
+  }
+
+  get size(): number {
+    return this.bars.length;
   }
 
   push(bar: Bar): void {

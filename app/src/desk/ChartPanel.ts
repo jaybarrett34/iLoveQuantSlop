@@ -152,7 +152,18 @@ export class ChartPanel {
     });
     ctx.feed.subscribe(() => this.renderLiveHeader());
 
-    ctx.whenUp(() => void this.loadHistory());
+    // Reload history whenever the backend comes (back) up: a restart or a slow
+    // gateway login can leave the first request empty.
+    let prev: string | null = null;
+    ctx.conn.subscribe((c) => {
+      if (c.phase === "up" && prev !== "up") void this.loadHistory();
+      prev = c.phase;
+    });
+    // Safety net: if the chart is still thin (gateway hiccup, sleep/wake), refetch.
+    setInterval(() => {
+      if (ctx.conn.get().phase === "up" && !this.fetching && this.book.size < ChartPanel.MIN_HISTORY)
+        void this.loadHistory();
+    }, 30_000);
     ctx.bus.on("live-bar", (b) => {
       this.book.push(b);
       const cur = this.book.current(this.tfMinutes);
@@ -205,19 +216,44 @@ export class ChartPanel {
     this.render();
   }
 
+  private historyRun = 0;
+
+  /** Fetch history, retrying with backoff until it is more than a handful of bars. */
   private async loadHistory(): Promise<void> {
+    const run = ++this.historyRun;
+    this.fetching = true;
     try {
-      const { bars } = await this.ctx.api.bars(390);
-      if (!bars.length) return;
-      this.book.load(bars);
-      this.live.setBars(this.book.all(this.tfMinutes));
-      this.loaded = bars.length > 0;
-      this.renderLiveHeader();
-    } catch (err) {
-      this.empty.textContent = `Could not load bars: ${(err as Error).message}`;
+      await this.fetchHistory(run);
+    } finally {
+      if (run === this.historyRun) this.fetching = false;
     }
-    this.render();
   }
+
+  private fetching = false;
+
+  private async fetchHistory(run: number): Promise<void> {
+    for (let attempt = 0; attempt < ChartPanel.HISTORY_TRIES; attempt++) {
+      if (run !== this.historyRun) return;
+      try {
+        const { bars } = await this.ctx.api.bars(390);
+        if (bars.length) {
+          this.book.load(bars);
+          this.live.setBars(this.book.all(this.tfMinutes));
+          this.loaded = true;
+          this.renderLiveHeader();
+          this.render();
+        }
+        if (bars.length >= ChartPanel.MIN_HISTORY) return;
+      } catch (err) {
+        this.empty.textContent = `Could not load bars: ${(err as Error).message}`;
+        this.render();
+      }
+      await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 15_000)));
+    }
+  }
+
+  private static readonly HISTORY_TRIES = 8;
+  private static readonly MIN_HISTORY = 30;
 
   private renderWorking(s: DeskState | null): void {
     const lines: PriceLineSpec[] = [];
