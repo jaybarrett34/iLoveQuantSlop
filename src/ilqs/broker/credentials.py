@@ -155,7 +155,7 @@ def connect(settings: Settings | None = None) -> int:
     print("Connect TopstepX (ProjectX Gateway API)")
     print("The key is stored in your macOS Keychain, never in a file. Orders stay off")
     print("until you set TSX_ALLOW_EXECUTION=1 yourself.\n")
-    user = input("TopstepX login user name (not your email): ").strip()
+    user = input("TopstepX login (the email on your Topstep profile; or the user name): ").strip()
     if not user:
         print("No user name; nothing saved.")
         return 1

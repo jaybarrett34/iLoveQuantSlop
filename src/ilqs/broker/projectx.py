@@ -78,8 +78,8 @@ def to_bar(row: JsonDict) -> Bar:
 
 #: ``/api/Auth/loginKey`` errorCode values (gateway docs, "Authenticate with API key").
 LOGIN_ERRORS = {
-    3: "InvalidCredentials: user name and API key don't match an active key "
-    "(use your TopstepX login user name, not your email; check the key wasn't revoked)",
+    3: "InvalidCredentials: login and API key don't match an active key "
+    "(try the email on your Topstep profile as the user name; check the key wasn't revoked)",
     7: "AgreementsNotSigned: accept the pending agreements in TopstepX",
     9: "ApiSubscriptionNotFound: no active ProjectX API Access subscription linked to this user",
     10: "ApiKeyAuthenticationDisabled: the firm has turned off API key login",

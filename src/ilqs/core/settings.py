@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # merged with GEMINI_API_KEY. 429 cools a key down; 401/403 disables it for the process.
     gemini_api_keys: str | None = Field(default=None, alias="GEMINI_API_KEYS")
     gemini_key_cooldown_s: float = 60.0
-    voice_stt_model: str = "gemini-2.5-flash"
+    voice_stt_model: str = "gemini-3-flash-preview"  # 2.5-flash now answers 404
     voice_tts_model: str = "gemini-3.8-flash-tts"  # 2.5-preview-tts 400s on short replies
     voice_tts_voice: str = "Kore"
 
