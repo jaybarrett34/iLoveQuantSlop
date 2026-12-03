@@ -1,4 +1,4 @@
-"""Gemini through Google's ``google-genai`` SDK. STUB: Camden implements this file.
+"""Gemini through Google's ``google-genai`` SDK. Implemented by Camden.
 
 Camden, start here. Everything you need is in this docstring and in the
 ``TODO(camden)`` comments below. You only edit this one file (plus one line in
@@ -102,25 +102,59 @@ Report:
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
+
+import httpx
+from pydantic import BaseModel
 
 from ilqs.core.errors import ErrorCode
 from ilqs.core.models import LLMRequest, LLMStatus
-from ilqs.llm.base import LLMProvider, ProviderFailure
+from ilqs.llm.base import LLMProvider, ProviderFailure, json_schema, schema_for
 
 NOT_IMPLEMENTED = "not implemented: see docstring"
+#: Per-request timeout. The SDK takes milliseconds.
+TIMEOUT_MS = 120_000
+
+T = TypeVar("T")
 
 
 def _not_implemented() -> ProviderFailure:
     return ProviderFailure(LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, NOT_IMPLEMENTED)
 
 
-class GeminiProvider(LLMProvider):
-    """``LLMProvider`` for Google Gemini (stub until Camden finishes it).
+def _guarded(fn: Callable[[], T]) -> T:
+    """Run one SDK call and turn every failure into a ``ProviderFailure``.
 
-    Until it is implemented, ``complete`` returns a PROVIDER_ERROR result with
-    code ``E_PROVIDER_ERROR`` and detail "not implemented: see docstring", and
-    ``list_models`` raises ``ProviderFailure`` with the same code.
+    429 is RATE_LIMITED, timeouts are TIMEOUT, every other SDK, network or
+    unexpected error is PROVIDER_ERROR. Nothing else escapes.
+    """
+    from google.genai import errors
+
+    try:
+        return fn()
+    except errors.APIError as e:
+        if e.code == 429:
+            raise ProviderFailure(
+                LLMStatus.RATE_LIMITED, ErrorCode.E_PROVIDER_RATE_LIMIT, str(e)
+            ) from e
+        raise ProviderFailure(
+            LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, f"HTTP {e.code}: {e}"
+        ) from e
+    except httpx.TimeoutException as e:
+        raise ProviderFailure(LLMStatus.TIMEOUT, ErrorCode.E_PROVIDER_TIMEOUT, str(e)) from e
+    except TimeoutError as e:
+        raise ProviderFailure(LLMStatus.TIMEOUT, ErrorCode.E_PROVIDER_TIMEOUT, str(e)) from e
+    except ProviderFailure:
+        raise
+    except Exception as e:  # SDK or transport errors must come back as data, never a crash.
+        raise ProviderFailure(
+            LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, f"{type(e).__name__}: {e}"
+        ) from e
+
+
+class GeminiProvider(LLMProvider):
+    """``LLMProvider`` for Google Gemini.
 
     Args:
         model: Gemini model id, e.g. ``gemini-3-flash-preview`` (from settings).
@@ -131,25 +165,79 @@ class GeminiProvider(LLMProvider):
     Report:
         Uses Gemini's native JSON mode (``response_schema``) so answers come back
         already shaped like our MarketCall, and native function calling for tools.
+        If Gemini rejects a Pydantic schema, the request is retried once with the
+        plain JSON schema (``response_json_schema``) before it counts as a failure.
     """
 
     name = "gemini"
     supports_temperature = True
     supports_tools = True
     #: Flip to True when ``_call`` and ``list_models`` work. The registry and tests read it.
-    IMPLEMENTED = False
+    IMPLEMENTED = True
 
     def __init__(self, model: str, api_key: str | None = None, client: Any = None) -> None:
         super().__init__(model)
         self.api_key = api_key
-        # TODO(camden): build the client.
-        #   1. Import inside this method, not at the top of the file, so the app
-        #      still starts when the SDK is not installed:
-        #          from google import genai
-        #   2. If ``client`` is None and ``api_key`` is set:
-        #          client = genai.Client(api_key=api_key)
-        #   3. Keep it: ``self.client = client``. Do not call the network here.
+        if client is None and api_key:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(
+                api_key=api_key, http_options=types.HttpOptions(timeout=TIMEOUT_MS)
+            )
         self.client = client
+
+    def _require_client(self) -> Any:
+        if self.client is None:
+            raise ProviderFailure(
+                LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, "GEMINI_API_KEY not set"
+            )
+        return self.client
+
+    def config(self, req: LLMRequest, plain_schema: bool = False) -> Any:
+        """The ``GenerateContentConfig`` for one request (no network).
+
+        Args:
+            req: The request to translate.
+            plain_schema: Send the JSON schema dict instead of the Pydantic class.
+        """
+        from google.genai import types
+
+        config = types.GenerateContentConfig(
+            system_instruction=req.system or None,
+            temperature=req.temperature,
+            max_output_tokens=req.max_tokens,
+        )
+        if req.schema_name:
+            config.response_mime_type = "application/json"
+            if plain_schema:
+                config.response_json_schema = json_schema(req.schema_name)
+            else:
+                config.response_schema = schema_for(req.schema_name)
+        if req.tools:
+            config.tools = [
+                types.Tool(
+                    function_declarations=[
+                        types.FunctionDeclaration(
+                            name=t["name"],
+                            description=t.get("description", ""),
+                            parameters_json_schema=t.get("parameters") or {},
+                        )
+                        for t in req.tools
+                    ]
+                )
+            ]
+            config.automatic_function_calling = types.AutomaticFunctionCallingConfig(disable=True)
+        return config
+
+    def _generate(self, req: LLMRequest, plain_schema: bool) -> Any:
+        client = self._require_client()
+        config = self.config(req, plain_schema)
+        return _guarded(
+            lambda: client.models.generate_content(
+                model=self.model, contents=req.prompt, config=config
+            )
+        )
 
     def _call(self, req: LLMRequest) -> tuple[str, dict[str, Any]]:
         """Send one request to Gemini and return ``(text, meta)``.
@@ -170,34 +258,15 @@ class GeminiProvider(LLMProvider):
             ProviderFailure: For every Gemini or network error, never anything
                 else. 429 is RATE_LIMITED, timeouts are TIMEOUT.
         """
-        # TODO(camden): implement the call.
-        #   1. Imports, inside the method:
-        #          from google.genai import errors, types
-        #          from ilqs.llm.base import json_schema, schema_for
-        #   2. config = types.GenerateContentConfig(
-        #          system_instruction=req.system or None,
-        #          temperature=req.temperature,
-        #          max_output_tokens=req.max_tokens)
-        #   3. If req.schema_name: config.response_mime_type = "application/json"
-        #      and config.response_schema = schema_for(req.schema_name).
-        #   4. If req.tools: config.tools = [types.Tool(function_declarations=[
-        #          types.FunctionDeclaration(name=t["name"],
-        #              description=t.get("description", ""),
-        #              parameters_json_schema=t.get("parameters", {}))
-        #          for t in req.tools])]
-        #      config.automatic_function_calling = types.AutomaticFunctionCallingConfig(
-        #          disable=True)
-        #   5. Call self.client.models.generate_content(model=self.model,
-        #      contents=req.prompt, config=config) inside one small helper that
-        #      maps errors.APIError with e.code == 429 to RATE_LIMITED, other
-        #      APIError to PROVIDER_ERROR, httpx.TimeoutException to TIMEOUT and
-        #      httpx.HTTPError to PROVIDER_ERROR. Reuse that helper in list_models.
-        #   6. meta: tokens from resp.usage_metadata (prompt_token_count,
-        #      candidates_token_count; 0 when missing), tool_calls from
-        #      resp.function_calls, parsed from resp.parsed (model_dump it if it
-        #      is a Pydantic model, keep it if it is a dict).
-        #   7. return resp.text or "", meta
-        raise _not_implemented()
+        try:
+            resp = self._generate(req, plain_schema=False)
+        except ProviderFailure as e:
+            # A 400 on a schema request usually means Gemini rejected the Pydantic
+            # schema; the plain JSON schema path accepts more of JSON Schema.
+            if not (req.schema_name and e.detail.startswith("HTTP 400")):
+                raise
+            resp = self._generate(req, plain_schema=True)
+        return _guarded(lambda: _unpack(resp))
 
     def list_models(self) -> list[str]:
         """Names of the Gemini models this key can call to generate text.
@@ -208,7 +277,30 @@ class GeminiProvider(LLMProvider):
         Raises:
             ProviderFailure: On any SDK or network error (same mapping as ``_call``).
         """
-        # TODO(camden): for m in self.client.models.list(), keep m.name when
-        #   "generateContent" is in (m.supported_actions or []), strip the
-        #   leading "models/", return sorted. Wrap in the step 5 helper.
-        raise _not_implemented()
+        client = self._require_client()
+        listing = _guarded(lambda: list(client.models.list()))
+        return sorted(
+            str(m.name).removeprefix("models/")
+            for m in listing
+            if "generateContent" in (m.supported_actions or [])
+        )
+
+
+def _unpack(resp: Any) -> tuple[str, dict[str, Any]]:
+    """Pull text, token counts, tool calls and the parsed object out of a response."""
+    usage = getattr(resp, "usage_metadata", None)
+    tool_calls = [
+        {"name": c.name, "arguments": dict(c.args or {})}
+        for c in (getattr(resp, "function_calls", None) or [])
+    ]
+    meta: dict[str, Any] = {
+        "tokens_in": int(getattr(usage, "prompt_token_count", 0) or 0),
+        "tokens_out": int(getattr(usage, "candidates_token_count", 0) or 0),
+        "tool_calls": tool_calls,
+    }
+    parsed = getattr(resp, "parsed", None)
+    if isinstance(parsed, BaseModel):
+        meta["parsed"] = parsed.model_dump(mode="json")
+    elif isinstance(parsed, dict):
+        meta["parsed"] = parsed
+    return str(getattr(resp, "text", None) or ""), meta
