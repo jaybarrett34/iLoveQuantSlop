@@ -1,15 +1,8 @@
-"""Gemini provider: stub behavior now, Camden's contract tests later.
+"""Gemini provider contract, with a recording fake client (no key, no network).
 
-Two groups:
-
-- Stub tests run while ``GeminiProvider.IMPLEMENTED`` is False. They pin that the
-  stub fails as data (a PROVIDER_ERROR row), never as a crash.
-- Contract tests run only with ``ILQS_TEST_GEMINI=1`` (and ``google-genai``
-  installed). They use a recording fake client, so they need no key and no
-  network, and they check that Camden's class translates our request into the
-  SDK's config correctly. The real-API run is ``test_provider_contract.py -k gemini``.
-
-Camden: ``ILQS_TEST_GEMINI=1 uv run pytest tests/llm/test_gemini.py -q``.
+Run with ``ILQS_TEST_GEMINI=1`` (needs ``google-genai``). They check that the
+request becomes the right SDK config, errors map to statuses, and a rate-limited
+key hands over to the next one. The real-API run is ``test_provider_contract.py -k gemini``.
 """
 
 from __future__ import annotations
@@ -23,8 +16,7 @@ from llm_helpers import VALID_CALL
 
 from ilqs.core.errors import ErrorCode
 from ilqs.core.models import LLMRequest, LLMStatus, MarketCall
-from ilqs.llm.base import ProviderFailure
-from ilqs.llm.providers.gemini import NOT_IMPLEMENTED, GeminiProvider
+from ilqs.llm.providers.gemini import GeminiProvider
 
 MODEL = "gemini-3-flash-preview"
 TOOL = {
@@ -37,28 +29,9 @@ TOOL = {
     },
 }
 
-stub_only = pytest.mark.skipif(GeminiProvider.IMPLEMENTED, reason="Gemini is implemented")
 contract = pytest.mark.skipif(
     os.environ.get("ILQS_TEST_GEMINI") != "1", reason="set ILQS_TEST_GEMINI=1 to run"
 )
-
-
-# ── stub behavior ───────────────────────────────────────────────────────────
-
-
-@stub_only
-def test_gemini_stub_returns_provider_error_instead_of_raising() -> None:
-    result = GeminiProvider(MODEL).complete(LLMRequest(prompt="hi"))
-    assert result.status is LLMStatus.PROVIDER_ERROR
-    assert result.error_code == ErrorCode.E_PROVIDER_ERROR
-    assert result.error_detail == NOT_IMPLEMENTED
-
-
-@stub_only
-def test_gemini_stub_list_models_raises_provider_failure() -> None:
-    with pytest.raises(ProviderFailure) as info:
-        GeminiProvider(MODEL).list_models()
-    assert info.value.code is ErrorCode.E_PROVIDER_ERROR
 
 
 # ── contract with a recording fake client (Camden's offline checks) ─────────
@@ -200,3 +173,26 @@ def test_gemini_list_models_keeps_text_models_without_prefix() -> None:
     ]
     provider, _ = _provider(FakeResponse(), listing=listing)
     assert provider.list_models() == ["gemini-2.5-pro", "gemini-3-flash-preview"]
+
+
+@contract
+def test_gemini_rotates_to_the_next_key_after_a_429() -> None:
+    errors = pytest.importorskip("google.genai.errors")
+    quota = errors.APIError(429, {"error": {"message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+    provider = GeminiProvider(MODEL, keys=["key-a", "key-b"])
+    ok = FakeClient(FakeResponse(text="ok"))
+    provider._clients = {"key-a": FakeClient(quota), "key-b": ok}
+    results = [provider.complete(LLMRequest(prompt="hi")) for _ in range(2)]
+    assert [r.status for r in results] == [LLMStatus.OK, LLMStatus.OK]
+    assert len(ok.models.requests) == 2  # key-a is cooling down, so both land on key-b
+
+
+@contract
+def test_gemini_all_keys_rate_limited_is_rate_limited() -> None:
+    errors = pytest.importorskip("google.genai.errors")
+    quota = errors.APIError(429, {"error": {"message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+    provider = GeminiProvider(MODEL, keys=["key-a", "key-b"])
+    provider._clients = {"key-a": FakeClient(quota), "key-b": FakeClient(quota)}
+    result = provider.complete(LLMRequest(prompt="hi"))
+    assert result.status is LLMStatus.RATE_LIMITED
+    assert result.error_code == ErrorCode.E_PROVIDER_RATE_LIMIT

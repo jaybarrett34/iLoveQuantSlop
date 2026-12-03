@@ -46,7 +46,7 @@ def _by_name(reg: ProviderRegistry) -> dict[str, dict[str, object]]:
 def test_gemini_hidden_without_key(settings: Settings) -> None:
     gemini = _by_name(_registry(settings.model_copy(update={"gemini_api_key": None})))["gemini"]
     assert gemini["available"] is False
-    assert gemini["reason"] == "GEMINI_API_KEY not set"
+    assert gemini["reason"] == "GEMINI_API_KEYS not set"
 
 
 def test_gemini_available_with_key(settings: Settings) -> None:

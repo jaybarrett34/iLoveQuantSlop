@@ -99,6 +99,7 @@ def settings(tmp_path: Path) -> Settings:
     """Settings pointed at a throwaway tree so tests never write into the repo."""
     for d in ("cache", "artifacts", "results", "strategies", "labels", "logs"):
         (tmp_path / d).mkdir()
+    # Gemini keys are cleared: otherwise the developer's .env or shell leaks in. Tests opt in.
     return Settings(
         data_dir=tmp_path / "data",
         cache_dir=tmp_path / "cache",
@@ -109,7 +110,7 @@ def settings(tmp_path: Path) -> Settings:
         log_dir=tmp_path / "logs",
         # Most tests pin the strict auto-approve policy; relaxed practice has its own tests.
         practice_relaxed_auto=False,
-    )
+    ).model_copy(update={"gemini_api_key": None, "gemini_api_keys": None})
 
 
 @pytest.fixture(scope="session")

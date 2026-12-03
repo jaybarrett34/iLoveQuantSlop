@@ -198,8 +198,8 @@ class ProviderRegistry:
     def _gemini_status(self) -> tuple[bool, str]:
         if self.fake_mode:
             return True, ""
-        if not self.settings.gemini_api_key:
-            return False, "GEMINI_API_KEY not set"
+        if not self.settings.gemini_keys:
+            return False, "GEMINI_API_KEYS not set"
         if not GeminiProvider.IMPLEMENTED:
             return True, "Gemini provider not implemented yet"
         return True, ""
@@ -242,7 +242,10 @@ class ProviderRegistry:
                 mcp=self.mcp,
             )
         if key == "gemini":
-            return GeminiProvider(self.settings.gemini_model, api_key=self.settings.gemini_api_key)
+            s = self.settings
+            return GeminiProvider(
+                s.gemini_model, keys=s.gemini_keys, cooldown_s=s.gemini_key_cooldown_s
+            )
         m = self.custom()[key]
         api_key = self.env.get(m.api_key_env) if m.api_key_env else None
         return OpenAICompatProvider(

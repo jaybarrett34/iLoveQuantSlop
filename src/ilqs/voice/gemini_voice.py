@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 
 from ilqs.core.settings import Settings
-from ilqs.voice.keypool import KeyPool
+from ilqs.llm.keypool import KeyPool
 
 API = "https://generativelanguage.googleapis.com/v1beta/models"
 STT_PROMPT = (
@@ -70,7 +70,7 @@ class GeminiVoice:
 
     def __init__(self, settings: Settings, client: httpx.Client | None = None) -> None:
         self.settings = settings
-        self.pool = KeyPool(settings.voice_keys, settings.gemini_key_cooldown_s)
+        self.pool = KeyPool(settings.gemini_keys, settings.gemini_key_cooldown_s)
         self.client = client or httpx.Client(timeout=60.0)
 
     @property

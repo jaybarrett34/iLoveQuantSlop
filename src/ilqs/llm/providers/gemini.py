@@ -1,98 +1,22 @@
-"""Gemini through Google's ``google-genai`` SDK. Implemented by Camden.
+"""Gemini through Google's ``google-genai`` SDK (written by Camden).
 
-Camden, start here. Everything you need is in this docstring and in the
-``TODO(camden)`` comments below. You only edit this one file (plus one line in
-``docs/DECISIONS.md`` at the end).
+Translates our ``LLMRequest`` into one ``generate_content`` call and the answer
+back into ``(text, meta)``; ``LLMProvider.complete`` does the timing, schema
+validation and error rows.
 
-What this file is for
-    The app and the experiments talk to every AI model through one request
-    shape (``LLMRequest``) and one answer shape (``LLMResult``), both defined in
-    ``src/ilqs/core/models.py``. Claude already works (see
-    ``providers/claude_cli.py``), and so does any local model through
-    ``providers/openai_compat.py``, which is a good example to copy from. Your
-    job is to make Gemini speak the same shapes, so the same experiment can run
-    on both model families and be compared. You do not touch prompts,
-    statistics, caching, rate limiting or the app.
+- Structured output: ``response_schema`` from the Pydantic class, retried once
+  with the plain JSON schema when Gemini answers HTTP 400.
+- Temperature passes through (Claude ignores it), so temperature sweeps run here.
+- Tools: function declarations with automatic calling off; our code runs them
+  and the calls come back in ``meta["tool_calls"]``.
+- Errors: 429 is RATE_LIMITED, timeouts TIMEOUT, anything else PROVIDER_ERROR.
+- Keys: rotates over ``GEMINI_API_KEYS`` (the same pool voice uses). A key that
+  answers 429 cools down and one that answers 401/403 is dropped, then the next
+  key is tried. A client passed in (tests) is used as is, without rotation.
+- Preview models live on ``v1beta``; the SDK defaults to ``v1``.
 
-What the base class already does for you
-    ``LLMProvider.complete`` (in ``src/ilqs/llm/base.py``) calls your ``_call``,
-    times it, validates the JSON against our Pydantic schema, and turns any
-    ``ProviderFailure`` you raise into a result row with a status and an error
-    code. So ``_call`` only translates: our request in, Gemini's answer out.
-    Never let any other exception escape ``_call``.
-
-What you implement (four things)
-    1. ``__init__``: build a ``genai.Client`` from the API key, or keep the
-       client passed in (the tests pass a fake one). No network calls here.
-    2. ``_call``:
-       a. Structured output. When ``req.schema_name`` is set (for example
-          "MarketCall"), ask for JSON with ``response_mime_type =
-          "application/json"`` and ``response_schema`` set to the Pydantic class
-          from ``schema_for(req.schema_name)``. If Gemini rejects that schema,
-          pass the plain dict from ``json_schema(req.schema_name)`` as
-          ``response_json_schema`` instead.
-       b. Temperature. Gemini accepts it (Claude does not), so pass
-          ``req.temperature`` through. None means "use Gemini's default".
-          This is why the temperature sweep experiment runs on Gemini only.
-       c. Tool (function) calling. ``req.tools`` is a list of dicts with
-          ``name``, ``description`` and ``parameters`` (a JSON schema). Turn
-          each into a ``types.FunctionDeclaration`` and turn automatic function
-          calling off: our own code runs the tools. Return the calls Gemini
-          asked for in ``meta["tool_calls"]`` as ``{"name": str, "arguments":
-          dict}``.
-       d. Errors. HTTP 429 (quota or rate limit) must raise
-          ``ProviderFailure(LLMStatus.RATE_LIMITED, ErrorCode.E_PROVIDER_RATE_LIMIT,
-          ...)``. Timeouts raise TIMEOUT with ``E_PROVIDER_TIMEOUT``. Every other
-          SDK or network error raises PROVIDER_ERROR with ``E_PROVIDER_ERROR``.
-    3. ``list_models``: the model names your key can use for text generation,
-       sorted, without the ``models/`` prefix.
-    4. Set ``IMPLEMENTED = True`` on the class when all of the above works.
-
-How the app treats Gemini while you work
-    ``ProviderRegistry`` (``src/ilqs/llm/registry.py``) lists Gemini as
-    unavailable, with the reason "GEMINI_API_KEY not set", until
-    ``GEMINI_API_KEY`` is present in the environment or in ``.env``. With a key
-    but ``IMPLEMENTED = False`` it shows Gemini with the reason "Gemini provider
-    not implemented yet", and every call comes back as a PROVIDER_ERROR row
-    instead of crashing. So nothing you do here can break the rest of the app.
-    Get a free key at https://aistudio.google.com/apikey and put it in ``.env``
-    as ``GEMINI_API_KEY=...``. Never commit ``.env`` and never hard-code the key.
-
-Docs to read (about 10 minutes)
-    - Quickstart: https://ai.google.dev/gemini-api/docs/quickstart?lang=python
-    - Structured output: https://ai.google.dev/gemini-api/docs/structured-output
-    - Function calling: https://ai.google.dev/gemini-api/docs/function-calling
-    - SDK reference: https://googleapis.github.io/python-genai/
-
-How to check your work
-    Install the SDK once::
-
-        uv sync --extra gemini --extra dev
-
-    Offline checks with a fake client (no key, no network, run these first)::
-
-        ILQS_TEST_GEMINI=1 uv run pytest tests/llm/test_gemini.py -q
-
-    The full provider contract against the real API (uses a little free quota)::
-
-        ILQS_TEST_GEMINI=1 GEMINI_API_KEY=your-key uv run pytest tests/llm -k gemini -q
-
-    Lint and types, which must also be clean::
-
-        uv run ruff check src/ilqs/llm && uv run ruff format --check src/ilqs/llm
-        uv run mypy
-
-    Without ``ILQS_TEST_GEMINI=1`` the Gemini tests are skipped, so the rest of
-    the team is never blocked by this file. You are done when all of the above
-    is green and ``uv run ilqs eval run configs/pilot.yaml --provider gemini``
-    writes a run folder under ``artifacts/``.
-
-Last step: record the model
-    Use ``list_models()`` to confirm the id in ``Settings.gemini_model``
-    (``src/ilqs/core/settings.py``, default ``gemini-3-flash-preview``) exists
-    for your key. Then add one dated line to ``docs/DECISIONS.md`` with the
-    exact model id and its knowledge cutoff as Google documents it (with the
-    link). The contamination test uses that cutoff date.
+Checks: ``ILQS_TEST_GEMINI=1 uv run pytest tests/llm -k gemini`` (add
+``GEMINI_API_KEY`` for the real API).
 
 Report:
     The Gemini half of the model comparison. Gemini accepts a temperature, so
@@ -111,8 +35,8 @@ from pydantic import BaseModel
 from ilqs.core.errors import ErrorCode
 from ilqs.core.models import LLMRequest, LLMStatus
 from ilqs.llm.base import LLMProvider, ProviderFailure, json_schema, schema_for
+from ilqs.llm.keypool import KeyPool, NoHealthyKeyError
 
-NOT_IMPLEMENTED = "not implemented: see docstring"
 #: Per-request timeout. The SDK takes milliseconds.
 TIMEOUT_MS = 120_000
 #: Preview models such as ``gemini-3-flash-preview`` are served on v1beta only;
@@ -122,8 +46,23 @@ API_VERSION = "v1beta"
 T = TypeVar("T")
 
 
-def _not_implemented() -> ProviderFailure:
-    return ProviderFailure(LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, NOT_IMPLEMENTED)
+class _KeyRejectedError(Exception):
+    """A per-key failure the pool should rotate past (carries the HTTP status)."""
+
+    def __init__(self, status_code: int, failure: ProviderFailure) -> None:
+        super().__init__(str(failure))
+        self.status_code = status_code
+        self.failure = failure
+
+
+def _rotatable(f: ProviderFailure) -> int | None:
+    """429, 401 or 403 from a ``ProviderFailure``; None for anything else."""
+    if f.status == LLMStatus.RATE_LIMITED:
+        return 429
+    for code in (401, 403):
+        if f.detail.startswith(f"HTTP {code}"):
+            return code
+    return None
 
 
 def _guarded(fn: Callable[[], T]) -> T:
@@ -178,23 +117,62 @@ class GeminiProvider(LLMProvider):
     #: Flip to True when ``_call`` and ``list_models`` work. The registry and tests read it.
     IMPLEMENTED = True
 
-    def __init__(self, model: str, api_key: str | None = None, client: Any = None) -> None:
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None = None,
+        client: Any = None,
+        keys: list[str] | None = None,
+        cooldown_s: float = 60.0,
+    ) -> None:
         super().__init__(model)
-        self.api_key = api_key
-        if client is None and api_key:
+        pool_keys = list(dict.fromkeys([*(keys or []), *([api_key] if api_key else [])]))
+        self.api_key = pool_keys[0] if pool_keys else None
+        self.pool = KeyPool(pool_keys, cooldown_s) if client is None else None
+        self._clients: dict[str, Any] = {}
+        if client is None and self.api_key:
+            client = self._client_for(self.api_key)
+        self.client = client
+
+    def _client_for(self, key: str) -> Any:
+        """One SDK client per key, built on first use (no network)."""
+        if key not in self._clients:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(
-                api_key=api_key,
+            self._clients[key] = genai.Client(
+                api_key=key,
                 http_options=types.HttpOptions(api_version=API_VERSION, timeout=TIMEOUT_MS),
             )
-        self.client = client
+        return self._clients[key]
+
+    def _rotate(self, call: Callable[[Any], T]) -> T:
+        """Run ``call(client)`` on the next usable key; 429/401/403 move to the next key."""
+        if self.pool is None or len(self.pool) <= 1:
+            client = self._require_client()
+            return _guarded(lambda: call(client))
+
+        def attempt(key: str) -> T:
+            client = self._client_for(key)
+            try:
+                return _guarded(lambda: call(client))
+            except ProviderFailure as f:
+                code = _rotatable(f)
+                if code is None:
+                    raise
+                raise _KeyRejectedError(code, f) from f
+
+        try:
+            return self.pool.call(attempt)
+        except NoHealthyKeyError as e:
+            raise ProviderFailure(
+                LLMStatus.RATE_LIMITED, ErrorCode.E_PROVIDER_RATE_LIMIT, str(e)
+            ) from e
 
     def _require_client(self) -> Any:
         if self.client is None:
             raise ProviderFailure(
-                LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, "GEMINI_API_KEY not set"
+                LLMStatus.PROVIDER_ERROR, ErrorCode.E_PROVIDER_ERROR, "GEMINI_API_KEYS not set"
             )
         return self.client
 
@@ -235,10 +213,9 @@ class GeminiProvider(LLMProvider):
         return config
 
     def _generate(self, req: LLMRequest, plain_schema: bool) -> Any:
-        client = self._require_client()
         config = self.config(req, plain_schema)
-        return _guarded(
-            lambda: client.models.generate_content(
+        return self._rotate(
+            lambda c: c.models.generate_content(
                 model=self.model, contents=req.prompt, config=config
             )
         )
@@ -281,8 +258,7 @@ class GeminiProvider(LLMProvider):
         Raises:
             ProviderFailure: On any SDK or network error (same mapping as ``_call``).
         """
-        client = self._require_client()
-        listing = _guarded(lambda: list(client.models.list()))
+        listing = self._rotate(lambda c: list(c.models.list()))
         return sorted(
             str(m.name).removeprefix("models/")
             for m in listing

@@ -23,8 +23,8 @@ from ilqs.api.schemas import (
     VoiceStatus,
 )
 from ilqs.core.errors import ErrorCode, IlqsError
+from ilqs.llm.keypool import NoHealthyKeyError
 from ilqs.voice.gemini_voice import GeminiVoice, VoiceError
-from ilqs.voice.keypool import NoHealthyKeyError
 
 router = APIRouter()
 Ctx = Annotated[AppContext, Depends(ctx)]

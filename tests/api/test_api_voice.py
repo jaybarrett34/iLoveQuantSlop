@@ -10,8 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ilqs.core.settings import Settings
+from ilqs.llm.keypool import KeyPool, NoHealthyKeyError
 from ilqs.voice.gemini_voice import GeminiVoice
-from ilqs.voice.keypool import KeyPool, NoHealthyKeyError
 
 
 def _err(code: int) -> httpx.HTTPStatusError:
@@ -45,7 +45,7 @@ def test_pool_without_keys_says_so() -> None:
 
 def test_settings_merge_key_list_and_single_key() -> None:
     s = Settings.model_validate({"GEMINI_API_KEYS": "k1, k2,k1", "GEMINI_API_KEY": "k3"})
-    assert s.voice_keys == ["k1", "k2", "k3"]
+    assert s.gemini_keys == ["k1", "k2", "k3"]
 
 
 def _voice(settings: Settings, keys: str) -> GeminiVoice:

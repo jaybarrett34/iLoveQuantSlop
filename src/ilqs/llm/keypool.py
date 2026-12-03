@@ -1,5 +1,7 @@
 """Gemini API key pool: round-robin, 429 cooldown, auth-failure disabling.
 
+Shared by the chat provider (``llm.providers.gemini``) and voice (``voice.gemini_voice``).
+
 Adapted from Jay's VFJ (AI Career Coach) backend. Keys never leave this module except
 to make a request; ``status()`` and logs show only a fingerprint (last four characters).
 """
@@ -15,7 +17,7 @@ from typing import TypeVar
 
 from ilqs.core.logging import get_logger
 
-log = get_logger("voice.keypool")
+log = get_logger("llm.keypool")
 T = TypeVar("T")
 
 

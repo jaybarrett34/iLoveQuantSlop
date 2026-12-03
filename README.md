@@ -25,7 +25,7 @@ cd app && npm ci && npm run dev      # Electron app (it can also start the backe
 
 Real data is not in the repo. Put the Databento extract at `data_local/data_upload/mnq_history_full.csv.gz` and the ProjectX 2026 bars at `data_local/data/mnq_2026_raw.json` (see `docs/PRD.md` section 4.1).
 
-Keys, only for live use: `GEMINI_API_KEY` in `.env`; Claude runs through the `claude` CLI on your plan; the ProjectX key goes in the macOS keychain (service `tsx-api`) or `TSX_KEY`. Sending orders also needs `TSX_ALLOW_EXECUTION=1`.
+Keys, only for live use: `GEMINI_API_KEYS=k1,k2` in `.env` (chat and voice rotate over them); Claude runs through the `claude` CLI on your plan; the ProjectX key goes in the macOS keychain (service `ilqs-projectx`, set it with Connections > Connect TopstepX or `uv run python -m ilqs.broker.credentials connect`) or `TSX_KEY`. Sending orders also needs `TSX_ALLOW_EXECUTION=1`.
 
 ## Commands
 

@@ -33,8 +33,8 @@ class Settings(BaseSettings):
     claude_bin: str = "claude"  # ILQS_CLAUDE_BIN; bare name (searched) or full path
     gemini_model: str = "gemini-3-flash-preview"
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
-    # Voice (dictation and hands-free): a rotating pool, GEMINI_API_KEYS="k1,k2,...", merged
-    # with GEMINI_API_KEY. 429 cools a key down; 401/403 disables it for the process.
+    # Every Gemini use (chat provider and voice) rotates over GEMINI_API_KEYS="k1,k2,...",
+    # merged with GEMINI_API_KEY. 429 cools a key down; 401/403 disables it for the process.
     gemini_api_keys: str | None = Field(default=None, alias="GEMINI_API_KEYS")
     gemini_key_cooldown_s: float = 60.0
     voice_stt_model: str = "gemini-2.5-flash"
@@ -42,8 +42,8 @@ class Settings(BaseSettings):
     voice_tts_voice: str = "Kore"
 
     @property
-    def voice_keys(self) -> list[str]:
-        """Every Gemini key for voice, in order, without duplicates or blanks."""
+    def gemini_keys(self) -> list[str]:
+        """Every Gemini key, in order, without duplicates or blanks."""
         raw = [*(self.gemini_api_keys or "").split(","), self.gemini_api_key or ""]
         return list(dict.fromkeys(k.strip() for k in raw if k and k.strip()))
 
