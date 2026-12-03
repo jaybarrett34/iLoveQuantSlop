@@ -284,3 +284,12 @@ test("Clear chat empties the conversation and drops an unsent ticket", async ({ 
   await expect(chat.getByRole("log")).toContainText("I read the MNQ chart");
   expect((await backend.get<DeskState>("/state")).working).toHaveLength(0);
 });
+
+test("typing confirm approves the pending ticket", async ({ page, backend }) => {
+  const tickets = assistant(page).getByRole("article", { name: "Order ticket" });
+  await send(page, "buy one at the market low");
+  await expect(tickets).toHaveCount(1);
+  await send(page, "confirm");
+  await expect(tickets.first().getByRole("status")).toContainText("Working at broker");
+  expect((await backend.get<DeskState>("/state")).working).toHaveLength(1);
+});

@@ -31,7 +31,7 @@ import { FillsCard, TicketCard, card, errorText, signalCard, summaryCard } from 
 import { ModelPicker } from "./ModelPicker";
 import { reveal, spinnerLogo } from "./motion";
 import { Recorder, blobToB64 } from "../voice/audio";
-import { HandsFree } from "../voice/HandsFree";
+import { HandsFree, ticketIntent } from "../voice/HandsFree";
 
 const MIC =
   "M8 1.5a2.3 2.3 0 00-2.3 2.3v4.1a2.3 2.3 0 004.6 0V3.8A2.3 2.3 0 008 1.5zM3.9 7.4a.6.6 0 011.2 0 2.9 2.9 0 005.8 0 .6.6 0 011.2 0 4.1 4.1 0 01-3.5 4.05V13h1.6a.6.6 0 010 1.2H5.8a.6.6 0 010-1.2h1.6v-1.55A4.1 4.1 0 013.9 7.4z";
@@ -341,10 +341,36 @@ export class ChatPanel implements BacktestSink {
 
   // ── conversation ──────────────────────────────────────────────────────────
 
+  /**
+   * "confirm" / "cancel" typed or dictated while a ticket is pending: the same as its
+   * Approve or Reject button (the server re-runs the guardrail). Matched in code; the
+   * model never decides.
+   */
+  private async decideTicket(text: string): Promise<void> {
+    const p = this.ctx.pending.get();
+    const intent = ticketIntent(text);
+    if (!p || !intent) return;
+    this.say("user", text);
+    this.ctx.journal("order", `Chat "${text}" -> ${intent} ${p.ticket.client_id}`);
+    if (intent === "cancel") {
+      p.reject();
+      this.say("assistant", "Ticket rejected. Nothing was sent.");
+      return;
+    }
+    const res = await p.approve();
+    if (!res) this.say("assistant", "It did not send. See the ticket.", "error");
+    else if (res.accepted) this.say("assistant", `Sent: ${res.message}.`);
+    else this.say("assistant", `Not sent: ${res.message}`, "error");
+  }
+
   /** Send now, or queue behind the running turn. */
   submit(text = this.input.value.trim()): void {
     if (!text) return;
     if (text === this.input.value.trim()) this.input.value = "";
+    if (this.scope === "desk" && this.ctx.pending.get() && ticketIntent(text)) {
+      void this.decideTicket(text);
+      return;
+    }
     if (this.busy) {
       this.queue.push(text);
       this.renderQueue();

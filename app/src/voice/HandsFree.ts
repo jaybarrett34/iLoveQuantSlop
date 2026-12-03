@@ -21,6 +21,7 @@ import { price, sideLabel } from "../lib/format";
 import { Recorder, blobToB64, playPcm } from "./audio";
 import type { Playback } from "./audio";
 import { Orb } from "./Orb";
+import { cue } from "./cues";
 
 export interface VoiceTurn {
   /** Runs one assistant turn and resolves with the reply text. */
@@ -188,8 +189,10 @@ export class HandsFree {
     this.setPhase("thinking", "Sending");
     const res = await p.approve();
     if (!res) await this.say("It did not send. Check the ticket.");
-    else if (res.accepted) await this.say(`Sent. ${sideLabel(p.ticket.side)} working at ${price(p.ticket.price)}.`);
-    else await this.say(`Not sent. ${short(res.message)} Fix it on the chart, or say cancel.`);
+    else if (res.accepted) {
+      cue("done");
+      await this.say(`Sent. ${sideLabel(p.ticket.side)} working at ${price(p.ticket.price)}.`);
+    } else await this.say(`Not sent. ${short(res.message)} Fix it on the chart, or say cancel.`);
   }
 
   stop(): void {
@@ -215,6 +218,11 @@ export class HandsFree {
   }
 
   private setPhase(p: Phase, detail?: string): void {
+    if (p !== this.phase) {
+      if (p === "listening" || p === "speaking") cue(p);
+      else if (p === "thinking" && this.phase !== "transcribing") cue("thinking");
+      else if (p === "transcribing") cue("thinking");
+    }
     this.phase = p;
     this.status.textContent = detail ?? PHASE_TEXT[p];
     this.status.dataset.phase = p;
@@ -238,6 +246,9 @@ export class HandsFree {
         this.reply.textContent = "";
         const pending = this.ctx.pending.get();
         const intent = pending ? ticketIntent(text) : null;
+        if (pending) {
+          this.ctx.journal("order", `Heard "${text}" -> ${intent ?? "not a confirm or cancel"}`);
+        }
         if (pending && intent) {
           if (intent === "confirm" && this.readBack !== pending.ticket) {
             await this.readTicket(pending);
