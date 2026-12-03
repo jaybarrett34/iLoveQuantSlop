@@ -76,6 +76,16 @@ def to_bar(row: JsonDict) -> Bar:
     )
 
 
+#: ``/api/Auth/loginKey`` errorCode values (gateway docs, "Authenticate with API key").
+LOGIN_ERRORS = {
+    3: "InvalidCredentials: user name and API key don't match an active key "
+    "(use your TopstepX login user name, not your email; check the key wasn't revoked)",
+    7: "AgreementsNotSigned: accept the pending agreements in TopstepX",
+    9: "ApiSubscriptionNotFound: no active ProjectX API Access subscription linked to this user",
+    10: "ApiKeyAuthenticationDisabled: the firm has turned off API key login",
+}
+
+
 class ProjectXClient:
     """ProjectX REST calls with login, token refresh, rate limits and error mapping.
 
@@ -206,9 +216,12 @@ class ProjectXClient:
             ecode = (
                 ErrorCode.E_CONFIG if path.startswith("/api/Auth/") else ErrorCode.E_BROKER_REJECT
             )
-            raise IlqsError(
-                ecode, str(data.get("errorMessage") or "request failed"), path=path, api_code=code
+            why = data.get("errorMessage") or (
+                LOGIN_ERRORS.get(code, f"login failed (errorCode {code})")
+                if path.startswith("/api/Auth/")
+                else f"request failed (errorCode {code})"
             )
+            raise IlqsError(ecode, str(why), path=path, api_code=code)
         return data if isinstance(data, dict) else {"data": data}
 
     def _require_execution(self) -> None:
