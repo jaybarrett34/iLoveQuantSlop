@@ -16,6 +16,7 @@ GUARD = AccountGuard()
     [
         ("PRAC-V2-12345", AccountKind.PRACTICE),
         ("50KTC-V2-12345-678", AccountKind.COMBINE),
+        ("150KSDTC-LABS013-V2-DLL-669334-40260916", AccountKind.COMBINE),
         ("EXPRESS-V2-12345", AccountKind.XFA),
         ("LFA-EXPRESS-1", AccountKind.LIVE_FUNDED),
         ("LIVEFUNDED-EXPRESS-2", AccountKind.LIVE_FUNDED),
@@ -29,6 +30,7 @@ def test_simulated_account_names_classify(name, kind):
 def test_non_simulated_practice_name_is_treated_as_live():
     assert GUARD.classify("PRAC-V2-1", simulated=False) is AccountKind.LIVE_FUNDED
     assert GUARD.classify("PRAC-V2-1", simulated=None) is AccountKind.LIVE_FUNDED
+    assert GUARD.classify("150KSDTC-LABS013-V2", simulated=False) is AccountKind.LIVE_FUNDED
 
 
 def test_account_info_reads_a_gateway_row():
