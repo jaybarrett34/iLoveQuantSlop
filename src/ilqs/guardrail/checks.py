@@ -196,9 +196,14 @@ class LimitNearLastCheck(Check):
 
 
 class BracketSanityCheck(Check):
-    """Limit entry, prices on the tick grid, stop distance between bounds."""
+    """Limit entry, prices on the tick grid, stop distance between bounds.
+
+    On a live gateway (not paper) both legs must be at least ``GATEWAY_MIN_TICKS``:
+    TopstepX rejects tick brackets of 5 ticks or fewer.
+    """
 
     name = "bracket_sanity"
+    GATEWAY_MIN_TICKS = 6
 
     def __init__(
         self, spec: InstrumentSpec = MNQ, min_stop_ticks: float = 4, max_stop_ticks: float = 200
@@ -217,9 +222,14 @@ class BracketSanityCheck(Check):
         if not all(self._on_tick(p) for p in prices):
             return False, f"prices must be multiples of {self.spec.tick_size}"
         stop_ticks = abs(ticket.price - ticket.stop_loss) / self.spec.tick_size
-        ok = self.min_ticks <= stop_ticks <= self.max_ticks
-        bounds = f"{self.min_ticks:.0f} to {self.max_ticks:.0f}"
-        return ok, f"stop {stop_ticks:.0f} ticks, allowed {bounds}"
+        target_ticks = abs(ticket.take_profit - ticket.price) / self.spec.tick_size
+        low = self.min_ticks if state.paper else max(self.min_ticks, self.GATEWAY_MIN_TICKS)
+        bounds = f"{low:.0f} to {self.max_ticks:.0f}"
+        if not low <= stop_ticks <= self.max_ticks:
+            return False, f"stop {stop_ticks:.0f} ticks, allowed {bounds}"
+        if not state.paper and target_ticks < self.GATEWAY_MIN_TICKS:
+            return False, f"target {target_ticks:.0f} ticks; TopstepX needs at least {low:.0f}"
+        return True, f"stop {stop_ticks:.0f} ticks, allowed {bounds}"
 
 
 class AccountKindCheck(Check):

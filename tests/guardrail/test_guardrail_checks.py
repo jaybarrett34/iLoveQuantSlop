@@ -10,7 +10,13 @@ from hypothesis import strategies as st
 
 from ilqs.core.models import AccountKind, BracketOrder, OrderType, Side
 from ilqs.core.settings import Settings
-from ilqs.guardrail.checks import Guardrail, GuardState, MinutesToFlatCheck, risk_usd
+from ilqs.guardrail.checks import (
+    BracketSanityCheck,
+    Guardrail,
+    GuardState,
+    MinutesToFlatCheck,
+    risk_usd,
+)
 
 GUARD = Guardrail.from_settings(Settings(max_position=2, daily_loss_limit_usd=2000.0))
 
@@ -260,3 +266,14 @@ def test_execution_switch_off_always_blocks_a_live_venue(
     verdict = GUARD.check(make_ticket(), s)
     assert not verdict.passed
     assert "execution_switch" in failed(verdict)
+
+
+def test_live_gateway_needs_six_tick_legs(make_ticket, make_state):
+    entry = 19_999.0
+    five = make_ticket(stop_loss=entry - 1.25, take_profit=entry + 1.25)
+    six = make_ticket(stop_loss=entry - 1.5, take_profit=entry + 1.5)
+    check = BracketSanityCheck()
+    live = make_state(paper=False)
+    assert not check.evaluate(five, live).passed
+    assert check.evaluate(six, live).passed
+    assert check.evaluate(five, make_state()).passed  # paper keeps the 4-tick floor

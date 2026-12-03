@@ -113,6 +113,7 @@ export class ChatPanel implements BacktestSink {
   private fills: FillsCard | null = null;
   private btStrategy = "";
   private busy = false;
+  private clearAfter: string | null = null;
   private readonly micBtn: HTMLButtonElement;
   private readonly hfBtn: HTMLButtonElement | null;
   private readonly dictation = new Recorder();
@@ -128,6 +129,10 @@ export class ChatPanel implements BacktestSink {
     const picker = new ModelPicker(ctx);
     this.settings = new SettingsDialog(ctx);
     const gear = iconButton("Settings", GEAR, () => this.settings.show());
+    const clear = button("Clear", () => this.clear(copy.intro), "ghost", {
+      class: "chat-clear",
+      aria: { label: "Clear chat" },
+    });
 
     this.log = h("div", {
       class: "chat-log",
@@ -187,6 +192,7 @@ export class ChatPanel implements BacktestSink {
         h("span", { class: "chat-title", text: copy.title }),
         picker.el,
         h("span", { class: "spacer" }),
+        clear,
         gear,
       ),
       this.log,
@@ -226,6 +232,28 @@ export class ChatPanel implements BacktestSink {
         if (s && this.strategySelect.value !== s) this.strategySelect.value = s;
       });
     }
+  }
+
+  /**
+   * Start a fresh conversation: empty the log, the model's history and the queue. An
+   * unanswered ticket is dropped with its card (it was never sent); working orders and
+   * positions at the broker are untouched.
+   */
+  clear(intro: string): void {
+    if (this.busy) {
+      // Finish the running reply first; send() clears once it is done.
+      this.clearAfter = intro;
+      this.queue.length = 0;
+      this.renderQueue();
+      return;
+    }
+    this.clearAfter = null;
+    if (this.scope === "desk") this.ctx.pending.get()?.reject();
+    this.history.length = 0;
+    this.queue.length = 0;
+    this.renderQueue();
+    this.log.replaceChildren();
+    this.say("assistant", intro);
   }
 
   get strategy(): string {
@@ -386,6 +414,7 @@ export class ChatPanel implements BacktestSink {
       this.say("assistant", reply, "error");
     } finally {
       this.busy = false;
+      if (this.clearAfter !== null) this.clear(this.clearAfter);
       const next = this.queue.shift();
       this.renderQueue();
       if (next) void this.send(next);

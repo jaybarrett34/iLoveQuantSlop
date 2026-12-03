@@ -78,6 +78,23 @@ def to_bar(row: JsonDict) -> Bar:
 
 
 #: ``/api/Auth/loginKey`` errorCode values (gateway docs, "Authenticate with API key").
+#: Gateway messages that need a setting changed in TopstepX, with what to do.
+GATEWAY_HINTS = {
+    "Auto OCO": (
+        "TopstepX is on Position Brackets. In TopstepX open Settings > Risk Settings and "
+        "click Switch to Auto OCO Brackets (per account), then approve again."
+    ),
+}
+
+
+def gateway_hint(message: str) -> str:
+    """The gateway's message, plus the fix when it is a known account-setting problem."""
+    for needle, hint in GATEWAY_HINTS.items():
+        if needle.lower() in message.lower():
+            return f"{message} {hint}"
+    return message
+
+
 LOGIN_ERRORS = {
     3: "InvalidCredentials: login and API key don't match an active key "
     "(try the email on your Topstep profile as the user name; check the key wasn't revoked)",
@@ -222,7 +239,7 @@ class ProjectXClient:
                 if path.startswith("/api/Auth/")
                 else f"request failed (errorCode {code})"
             )
-            raise IlqsError(ecode, str(why), path=path, api_code=code)
+            raise IlqsError(ecode, gateway_hint(str(why)), path=path, api_code=code)
         return data if isinstance(data, dict) else {"data": data}
 
     def _require_execution(self) -> None:

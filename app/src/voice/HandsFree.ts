@@ -27,19 +27,36 @@ export interface VoiceTurn {
   send(text: string): Promise<string>;
 }
 
-/** What a short utterance means while a ticket is pending. */
+const CONFIRM = /\b(confirm|confirmed|approve|approved|send it|send|place it|do it|go ahead|execute|yes|yeah|yep)\b/;
+const CANCEL = /\b(cancel|reject|scrap|kill it|never mind|nevermind|no|nope)\b/;
+const HOLD = ["not", "dont", "don", "wait", "hold", "later", "yet"];
+
+/**
+ * What an utterance means while a ticket is pending. Short phrases only (up to eight
+ * words); any hedge ("don't", "wait", "not yet") means neither.
+ */
 export function ticketIntent(text: string): "confirm" | "cancel" | null {
   const words = text
     .toLowerCase()
     .replace(/[^a-z\s]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
-  if (!words.length || words.length > 4) return null;
-  if (words.some((w) => ["not", "dont", "don", "wait", "hold"].includes(w))) return null;
+  if (!words.length || words.length > 8) return null;
+  if (words.some((w) => HOLD.includes(w))) return null;
   const said = words.join(" ");
-  if (/\b(confirm|confirmed|approve|approved|send it)\b/.test(said)) return "confirm";
-  if (/\b(cancel|reject|scrap|kill it)\b/.test(said)) return "cancel";
-  return null;
+  const cancel = CANCEL.test(said);
+  const confirm = CONFIRM.test(said);
+  if (cancel === confirm) return null;
+  return confirm ? "confirm" : "cancel";
+}
+
+/** The first sentence of a refusal, for speaking (the card shows the full text). */
+function short(message: string): string {
+  if (/auto oco/i.test(message)) {
+    return "TopstepX is on position brackets. Switch to Auto OCO brackets in its Risk Settings.";
+  }
+  const first = message.split(/(?<=\.)\s/)[0] ?? message;
+  return first.length > 140 ? `${first.slice(0, 137)}...` : first;
 }
 
 type Phase = "listening" | "transcribing" | "thinking" | "speaking" | "paused";
@@ -172,7 +189,7 @@ export class HandsFree {
     const res = await p.approve();
     if (!res) await this.say("It did not send. Check the ticket.");
     else if (res.accepted) await this.say(`Sent. ${sideLabel(p.ticket.side)} working at ${price(p.ticket.price)}.`);
-    else await this.say(`Not sent. ${res.message}`);
+    else await this.say(`Not sent. ${short(res.message)} Fix it on the chart, or say cancel.`);
   }
 
   stop(): void {

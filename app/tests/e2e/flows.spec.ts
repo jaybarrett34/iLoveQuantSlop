@@ -273,3 +273,14 @@ test("Flatten cancels the working orders and leaves the desk flat", async ({ pag
   await tab(page, "Journal").click();
   await expect(page.getByRole("list", { name: "Journal entries" })).toContainText("Flattened");
 });
+
+test("Clear chat empties the conversation and drops an unsent ticket", async ({ page, backend }) => {
+  const chat = assistant(page);
+  const tickets = chat.getByRole("article", { name: "Order ticket" });
+  await send(page, "buy one at the market low");
+  await expect(tickets).toHaveCount(1);
+  await chat.getByRole("button", { name: "Clear chat" }).click();
+  await expect(tickets).toHaveCount(0);
+  await expect(chat.getByRole("log")).toContainText("I read the MNQ chart");
+  expect((await backend.get<DeskState>("/state")).working).toHaveLength(0);
+});

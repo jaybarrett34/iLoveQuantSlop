@@ -126,19 +126,44 @@ export interface Playback {
 }
 
 /** Plays base64 16-bit little-endian mono PCM (raw, or inside a WAV file). */
-export function playPcm(b64: string, sampleRate: number): Playback {
-  let raw = atob(b64);
-  // Newer TTS models return a WAV file: read its rate and drop the 44-byte header.
-  if (raw.startsWith("RIFF") && raw.slice(8, 12) === "WAVE") {
-    const u32 = (i: number) =>
-      raw.charCodeAt(i) |
+/**
+ * The PCM samples inside a WAV file: walk the RIFF chunks and take exactly the ``data``
+ * chunk's bytes, so trailing chunks (LIST and the like) are never played as noise.
+ * Plain PCM (older TTS models) comes back unchanged.
+ */
+export function wavPcm(raw: string, fallbackRate: number): { pcm: string; rate: number } {
+  if (!(raw.startsWith("RIFF") && raw.slice(8, 12) === "WAVE")) {
+    return { pcm: raw, rate: fallbackRate };
+  }
+  const u32 = (i: number) =>
+    (raw.charCodeAt(i) |
       (raw.charCodeAt(i + 1) << 8) |
       (raw.charCodeAt(i + 2) << 16) |
-      (raw.charCodeAt(i + 3) << 24);
-    sampleRate = u32(24) || sampleRate;
-    const data = raw.indexOf("data", 12);
-    raw = raw.slice(data >= 0 ? data + 8 : 44);
+      (raw.charCodeAt(i + 3) << 24)) >>>
+    0;
+  let rate = fallbackRate;
+  let at = 12;
+  while (at + 8 <= raw.length) {
+    const id = raw.slice(at, at + 4);
+    const size = u32(at + 4);
+    const body = at + 8;
+    if (id === "fmt ") rate = u32(body + 4) || rate;
+    if (id === "data") {
+      // Streamed WAVs may carry a 0 or 0xFFFFFFFF size: then the data runs to the end.
+      const end = size === 0 || size === 0xffffffff ? raw.length : Math.min(raw.length, body + size);
+      return { pcm: raw.slice(body, end), rate };
+    }
+    at = body + size + (size & 1);
   }
+  return { pcm: raw.slice(44), rate };
+}
+
+/** Milliseconds faded in and out so playback never starts or stops on a click. */
+const FADE_MS = { in: 4, out: 25 };
+
+export function playPcm(b64: string, sampleRate: number): Playback {
+  const { pcm: raw, rate } = wavPcm(atob(b64), sampleRate);
+  sampleRate = rate;
   const n = raw.length >> 1;
   const ctx = new AudioContext({ sampleRate });
   const buffer = ctx.createBuffer(1, Math.max(1, n), sampleRate);
@@ -147,6 +172,10 @@ export function playPcm(b64: string, sampleRate: number): Playback {
     const v = raw.charCodeAt(2 * i) | (raw.charCodeAt(2 * i + 1) << 8);
     ch[i] = (v >= 0x8000 ? v - 0x10000 : v) / 0x8000;
   }
+  const fadeIn = Math.min(n, Math.round((sampleRate * FADE_MS.in) / 1000));
+  const fadeOut = Math.min(n, Math.round((sampleRate * FADE_MS.out) / 1000));
+  for (let i = 0; i < fadeIn; i++) ch[i] = (ch[i] ?? 0) * (i / fadeIn);
+  for (let i = 0; i < fadeOut; i++) ch[n - 1 - i] = (ch[n - 1 - i] ?? 0) * (i / fadeOut);
   const src = ctx.createBufferSource();
   src.buffer = buffer;
   const analyser = ctx.createAnalyser();

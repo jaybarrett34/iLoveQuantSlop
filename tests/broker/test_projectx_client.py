@@ -153,3 +153,11 @@ def test_token_is_refreshed_after_23_hours(make_client, gateway, clock):
     asyncio.run(client.accounts())
     assert "/api/Auth/validate" in gateway.paths()
     assert gateway.calls[-1][2] == "Bearer tok-2"
+
+
+def test_position_bracket_rejection_says_how_to_fix_it():
+    from ilqs.broker.projectx import gateway_hint
+
+    msg = "Brackets cannot be used with Position Brackets. You must enable Auto OCO Brackets."
+    assert "Risk Settings" in gateway_hint(msg)
+    assert gateway_hint("other") == "other"
