@@ -73,8 +73,16 @@ def bars(
     c.desk.prime()
     minutes = TIMEFRAMES[timeframe]
     stop = utc(end) if end else c.desk.now()
-    begin = utc(start) if start else stop - max(timedelta(minutes=limit * minutes), LOOKBACK)
-    out = resample(c.services.bars.bars(begin, stop), minutes)[-limit:]
+    if start:
+        raw = c.services.bars.bars(utc(start), stop)
+    else:
+        # Ask for just enough first (fast on the live gateway); widen to LOOKBACK only
+        # when closed hours between sessions leave the window short.
+        need = timedelta(minutes=limit * minutes)
+        raw = c.services.bars.bars(stop - need * 1.5 - timedelta(hours=1), stop)
+        if len(raw) < limit * minutes:
+            raw = c.services.bars.bars(stop - max(need, LOOKBACK), stop)
+    out = resample(raw, minutes)[-limit:]
     return BarsResponse(
         source=c.services.components.get("bars", "bars"), timeframe=timeframe, bars=out
     )

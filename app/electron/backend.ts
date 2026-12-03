@@ -183,6 +183,9 @@ export class BackendProcess {
   private async waitHealthy(child: ChildProcess, started: number): Promise<void> {
     if (child !== this.child || this.stopping) return;
     if (await this.healthy()) {
+      // A backend that came up healthy earns back its restart budget, so a crash hours
+      // later is restarted too (the budget only stops a crash loop at startup).
+      this.status.restarts = 0;
       this.set("ready", `healthy at ${this.opts.url}`);
       this.healthTimer = setTimeout(() => void this.watch(child), 5000);
       return;

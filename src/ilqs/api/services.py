@@ -19,7 +19,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ilqs.api.fallbacks.market import SyntheticBarSource, SyntheticMarketFeed
@@ -30,7 +30,7 @@ from ilqs.broker.projectx import ProjectXClient
 from ilqs.broker.projectx_broker import ProjectXBroker
 from ilqs.core.errors import IlqsError
 from ilqs.core.interfaces import BacktestRunner, BarSource, BrokerClient
-from ilqs.core.logging import get_logger
+from ilqs.core.logging import get_logger, log_error
 from ilqs.core.models import Bar
 from ilqs.core.settings import Settings, get_settings
 from ilqs.labels.store import LabelsStore
@@ -119,6 +119,35 @@ class LazyProjectXFeed:
             yield bar
 
 
+class RecentFromGatewayBars:
+    """Recent windows from ProjectX, older ones from the stored history.
+
+    The stored Databento extract ends months ago, so a chart or ``get_bars`` call for
+    "the last day" on a live feed must come from the gateway. Windows that start more
+    than ``RECENT`` ago (backtests on prior data) still read the store. If the gateway
+    fails, the store answers, so a dropped connection never blanks the chart.
+    """
+
+    RECENT = timedelta(days=14)
+
+    def __init__(self, broker: ProjectXBroker, store: BarSource) -> None:
+        self.broker = broker
+        self.store = store
+
+    def bars(self, start: datetime, end: datetime) -> list[Bar]:
+        if start >= datetime.now(UTC) - self.RECENT:
+            try:
+                got = self.broker.fetch_bars(start, end)
+            except IlqsError as e:
+                log_error(
+                    log, e.code, "gateway bars failed; using stored history", detail=e.message
+                )
+            else:
+                if got:
+                    return got
+        return self.store.bars(start, end)
+
+
 def projectx_broker(settings: Settings) -> ProjectXBroker | None:
     """A ProjectX broker when credentials exist (env or Keychain) and offline mode is off."""
     if settings.offline:
@@ -172,6 +201,8 @@ def build_services(
     injected = overrides.pop("broker", None)
     broker = injected or (px if live else SimBroker(s))
     synthetic = bars if isinstance(bars, SyntheticBarSource) else SyntheticBarSource()
+    if px is not None and "bars" not in overrides:
+        bars = RecentFromGatewayBars(px, bars)
     market = overrides.pop("market", None) or (
         LazyProjectXFeed(px, hooks)
         if px
