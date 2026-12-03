@@ -115,6 +115,9 @@ from ilqs.llm.base import LLMProvider, ProviderFailure, json_schema, schema_for
 NOT_IMPLEMENTED = "not implemented: see docstring"
 #: Per-request timeout. The SDK takes milliseconds.
 TIMEOUT_MS = 120_000
+#: Preview models such as ``gemini-3-flash-preview`` are served on v1beta only;
+#: google-genai 3.x defaults to v1, which answers 404 for them.
+API_VERSION = "v1beta"
 
 T = TypeVar("T")
 
@@ -183,7 +186,8 @@ class GeminiProvider(LLMProvider):
             from google.genai import types
 
             client = genai.Client(
-                api_key=api_key, http_options=types.HttpOptions(timeout=TIMEOUT_MS)
+                api_key=api_key,
+                http_options=types.HttpOptions(api_version=API_VERSION, timeout=TIMEOUT_MS),
             )
         self.client = client
 
