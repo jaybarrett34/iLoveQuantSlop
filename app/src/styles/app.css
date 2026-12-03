@@ -1663,3 +1663,49 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Hands-free with a pending ticket: the card takes the bottom, the orb shrinks and the
+   reply is trimmed (newest lines kept, the top fades) so nothing needs scrolling. */
+.hands-free.has-ticket .hf-stage {
+  min-height: 110px;
+}
+
+.hands-free.has-ticket .hf-captions {
+  max-height: 22%;
+  overflow: hidden;
+  justify-content: flex-end;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28%);
+}
+
+.hf-ticket {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md, 6px);
+  background: var(--color-panel);
+}
+
+.hf-ticket[hidden] {
+  display: none;
+}
+
+.hf-ticket-head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.hf-ticket-levels {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.hf-ticket-actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-xs);
+}

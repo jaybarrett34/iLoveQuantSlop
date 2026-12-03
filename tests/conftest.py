@@ -110,7 +110,10 @@ def settings(tmp_path: Path) -> Settings:
         log_dir=tmp_path / "logs",
         # Most tests pin the strict auto-approve policy; relaxed practice has its own tests.
         practice_relaxed_auto=False,
-    ).model_copy(update={"gemini_api_key": None, "gemini_api_keys": None})
+    ).model_copy(
+        # A developer .env (keys, the execution switch) must not leak into tests.
+        update={"gemini_api_key": None, "gemini_api_keys": None, "allow_execution": False}
+    )
 
 
 @pytest.fixture(scope="session")

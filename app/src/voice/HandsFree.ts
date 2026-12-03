@@ -6,12 +6,18 @@
  * desk assistant turn the chat runs (tools, grounded numbers) -> speak the reply (Gemini
  * TTS) while its text reveals in step with the audio -> listen again.
  *
- * Voice never approves an order. A drafted ticket lands in the chat as usual and waits
- * for a click (or for the auto-approve policy in practice mode).
+ * Tickets: when a turn drafts one, the card takes the bottom of this view (the reply text
+ * above it is trimmed to make room) and its levels are read back. Saying "confirm" then
+ * approves exactly that ticket, the same as clicking Approve: the server re-runs the
+ * guardrail before anything is sent. "Cancel" rejects it. The words are matched here,
+ * in code, never by the model, and only a short utterance counts, so "don't confirm yet"
+ * does nothing. If the ticket is dragged after the read-back it is read again first.
  */
 
-import type { Ctx } from "../app/context";
+import type { Ctx, PendingTicket } from "../app/context";
+import { ticketSpeech } from "../chat/cards";
 import { button, h } from "../lib/dom";
+import { price, sideLabel } from "../lib/format";
 import { Recorder, blobToB64, playPcm } from "./audio";
 import type { Playback } from "./audio";
 import { Orb } from "./Orb";
@@ -19,6 +25,21 @@ import { Orb } from "./Orb";
 export interface VoiceTurn {
   /** Runs one assistant turn and resolves with the reply text. */
   send(text: string): Promise<string>;
+}
+
+/** What a short utterance means while a ticket is pending. */
+export function ticketIntent(text: string): "confirm" | "cancel" | null {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length || words.length > 4) return null;
+  if (words.some((w) => ["not", "dont", "don", "wait", "hold"].includes(w))) return null;
+  const said = words.join(" ");
+  if (/\b(confirm|confirmed|approve|approved|send it)\b/.test(said)) return "confirm";
+  if (/\b(cancel|reject|scrap|kill it)\b/.test(said)) return "cancel";
+  return null;
 }
 
 type Phase = "listening" | "transcribing" | "thinking" | "speaking" | "paused";
@@ -44,6 +65,10 @@ export class HandsFree {
   private muted = false;
   private phase: Phase = "paused";
   private offProgress: (() => void) | null = null;
+  private offPending: (() => void) | null = null;
+  private readonly ticketSlot: HTMLElement;
+  /** The exact ticket object last read aloud; confirm only counts for that one. */
+  private readBack: PendingTicket["ticket"] | null = null;
 
   constructor(
     private readonly ctx: Ctx,
@@ -54,6 +79,7 @@ export class HandsFree {
     this.you = h("p", { class: "hf-you" });
     this.reply = h("p", { class: "hf-reply" });
     this.muteBtn = button("Mute", () => this.toggleMute(), "secondary");
+    this.ticketSlot = h("div", { class: "hf-ticket", hidden: true, aria: { live: "polite" } });
     this.el = h(
       "section",
       { class: "hands-free", aria: { label: "Hands-free voice" }, hidden: true },
@@ -62,11 +88,12 @@ export class HandsFree {
         { class: "hf-head" },
         h("span", { class: "hf-live" }, h("span", { class: "hf-dot" }), "Hands-free"),
         h("span", { class: "spacer" }),
-        h("span", { class: "muted hf-note", text: "Voice never approves orders" }),
+        h("span", { class: "muted hf-note", text: 'Say "confirm" to send a read-back ticket' }),
       ),
       h("div", { class: "hf-stage" }, this.orb.el),
       this.status,
       h("div", { class: "hf-captions" }, this.you, this.reply),
+      this.ticketSlot,
       h(
         "div",
         { class: "hf-controls" },
@@ -96,8 +123,56 @@ export class HandsFree {
     this.offProgress = this.ctx.bus.on("chat-progress", (t) => {
       if (this.phase === "thinking") this.setPhase("thinking", t);
     });
+    this.offPending = this.ctx.pending.subscribe((p) => this.renderTicket(p));
     this.orb.start();
     void this.loop();
+  }
+
+  /** The pending ticket, compact, in the space under the captions. */
+  private renderTicket(p: PendingTicket | null): void {
+    this.el.classList.toggle("has-ticket", !!p);
+    this.ticketSlot.hidden = !p;
+    if (!p) {
+      this.ticketSlot.replaceChildren();
+      this.readBack = null;
+      return;
+    }
+    const t = p.ticket;
+    this.ticketSlot.replaceChildren(
+      h(
+        "div",
+        { class: "hf-ticket-head" },
+        h("span", { class: "ticket-side", data: { side: t.side }, text: sideLabel(t.side) }),
+        h("span", { class: "mono", text: `${t.qty} MNQ limit ${price(t.price)}` }),
+      ),
+      h("div", {
+        class: "hf-ticket-levels mono",
+        text: `SL ${price(t.stop_loss)}   TP ${price(t.take_profit)}`,
+      }),
+      h(
+        "div",
+        { class: "hf-ticket-actions" },
+        button("Approve", () => void this.decide("confirm"), "primary"),
+        button("Reject", () => void this.decide("cancel"), "secondary"),
+        h("span", { class: "muted", text: 'or say "confirm" / "cancel"' }),
+      ),
+    );
+  }
+
+  /** Approve or reject the pending ticket, then say what happened. */
+  private async decide(intent: "confirm" | "cancel"): Promise<void> {
+    const p = this.ctx.pending.get();
+    if (!p) return;
+    if (intent === "cancel") {
+      p.reject();
+      await this.say("Cancelled.");
+      return;
+    }
+    this.setPhase("thinking", "Sending");
+    const res = await p.approve();
+    if (!res) await this.say("It did not send. Check the ticket.");
+    else if (res.accepted) await this.say(`Sent. ${sideLabel(p.ticket.side)} working at ${price(p.ticket.price)}.`);
+    else await this.say(`Not sent. ${res.message}`);
   }
 
   stop(): void {
@@ -106,6 +181,8 @@ export class HandsFree {
     this.rec.close();
     this.playback?.stop();
     this.offProgress?.();
+    this.offPending?.();
+    this.offPending = null;
     this.orb.stop();
     this.el.hidden = true;
     this.onExit();
@@ -142,10 +219,23 @@ export class HandsFree {
         if (!text.trim()) continue;
         this.you.textContent = text;
         this.reply.textContent = "";
+        const pending = this.ctx.pending.get();
+        const intent = pending ? ticketIntent(text) : null;
+        if (pending && intent) {
+          if (intent === "confirm" && this.readBack !== pending.ticket) {
+            await this.readTicket(pending);
+            continue;
+          }
+          await this.decide(intent);
+          continue;
+        }
         this.setPhase("thinking");
+        const before = this.ctx.pending.get();
         const answer = await this.turn.send(text);
         if (!this.running) return;
         await this.say(answer);
+        const after = this.ctx.pending.get();
+        if (after && after !== before) await this.readTicket(after);
       } catch (err) {
         this.setPhase("paused", `Voice error: ${(err as Error).message}`);
         this.muted = true;
@@ -153,6 +243,12 @@ export class HandsFree {
         return;
       }
     }
+  }
+
+  /** Read a ticket's levels aloud and ask for a spoken confirm. */
+  private async readTicket(p: PendingTicket): Promise<void> {
+    this.readBack = p.ticket;
+    await this.say(`${ticketSpeech(p.ticket)} Say confirm to send, or cancel.`);
   }
 
   /** Speak ``text`` and reveal it at the pace of the audio. */

@@ -73,13 +73,19 @@ export interface BarMessage {
   bar: Bar;
 }
 
+/** The forming (not yet closed) 1-minute bar; revises the last candle. */
+export interface TickMessage {
+  type: "tick";
+  bar: Bar;
+}
+
 export interface FillMessage {
   type: "fill";
   fill: Fill;
 }
 
 /** WS /ws/market: the desk state first, then bars, fills and new states. */
-export type MarketMessage = StateMessage | BarMessage | FillMessage;
+export type MarketMessage = StateMessage | BarMessage | TickMessage | FillMessage;
 
 // ── orders, fills, trades ───────────────────────────────────────────────────
 
@@ -144,6 +150,15 @@ export interface AccountInfo {
   can_trade: boolean;
 }
 
+/** One working price level at the broker; empty ``order_id`` means it cannot be moved yet. */
+export interface OrderLine {
+  order_id: string;
+  kind: "entry" | "stop" | "target";
+  side: Side;
+  qty: number;
+  price: number;
+}
+
 export interface DeskState {
   last_price: number | null;
   position_qty: number;
@@ -153,6 +168,16 @@ export interface DeskState {
   auto_approve: boolean;
   auto_approved_today: number;
   account: AccountInfo | null;
+  lines?: OrderLine[];
+  unrealized_pnl_usd?: number;
+  realized_pnl_usd?: number;
+  fees_usd?: number;
+  trades_today?: number;
+}
+
+export interface ModifyRequest {
+  order_id: string;
+  price: number;
 }
 
 export interface CancelAllResponse extends DeskState {
@@ -386,7 +411,7 @@ export interface ChartContext {
   emas?: number[];
 }
 
-export type ChatScope = "desk" | "strategies" | "results" | "journal";
+export type ChatScope = "desk" | "voice" | "strategies" | "results" | "journal";
 
 export interface ChatRequest {
   text: string;

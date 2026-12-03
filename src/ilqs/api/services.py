@@ -25,7 +25,7 @@ from typing import Any
 from ilqs.api.fallbacks.market import SyntheticBarSource, SyntheticMarketFeed
 from ilqs.api.fallbacks.stores import JsonResultsStore
 from ilqs.api.protocols import ResultsStore, StrategyStore
-from ilqs.broker.market_stream import MarketFeed, make_market_feed
+from ilqs.broker.market_stream import MarketFeed, forming_of, make_market_feed
 from ilqs.broker.projectx import ProjectXClient
 from ilqs.broker.projectx_broker import ProjectXBroker
 from ilqs.core.errors import IlqsError
@@ -111,6 +111,10 @@ class LazyProjectXFeed:
     def history(self, minutes: int = 60) -> list[Bar]:
         """Recent closed bars through REST."""
         return self._feed().history(minutes)
+
+    def forming(self) -> Bar | None:
+        """The inner feed's forming bar, once the feed exists."""
+        return forming_of(self._inner) if self._inner is not None else None
 
     async def stream(self) -> AsyncIterator[Bar]:
         """Live bars from SignalR or polling."""

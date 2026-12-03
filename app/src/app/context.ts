@@ -6,8 +6,10 @@
 import type { ApiClient } from "../api/client";
 import type { JsonSocket } from "../api/socket";
 import type {
+  ApproveResult,
   BacktestAction,
   Bar,
+  BracketOrder,
   ChartContext,
   ConnectionsResponse,
   ConfirmStrategyAction,
@@ -48,8 +50,25 @@ export type AppEvents = {
   "chat-progress": string;
 };
 
+/**
+ * The one ticket awaiting approval. The chart draws and drags its levels, the ticket
+ * card shows and approves it, and hands-free voice reads it back and confirms it.
+ */
+export interface PendingTicket {
+  ticket: BracketOrder;
+  approve(): Promise<ApproveResult | null>;
+  reject(): void;
+}
+
 export class Ctx {
   readonly desk = new Store<DeskState | null>(null);
+  readonly pending = new Store<PendingTicket | null>(null);
+
+  /** Replace the pending ticket's levels (a chart drag); no-op for another ticket. */
+  editPending(ticket: BracketOrder): void {
+    const p = this.pending.get();
+    if (p && p.ticket.client_id === ticket.client_id) this.pending.set({ ...p, ticket });
+  }
   readonly conn = new Store<ConnState>({ phase: "connecting", detail: "" });
   readonly backend = new Store<BackendStatus | null>(null);
   readonly activeStrategy = new Store<string | null>(null);
@@ -171,7 +190,7 @@ export class BackendLink {
     if (this.socket) return;
     const s = this.ctx.api.marketSocket();
     s.onMessage((m) => {
-      if (m.type === "bar") this.ctx.bus.emit("live-bar", m.bar);
+      if (m.type === "bar" || m.type === "tick") this.ctx.bus.emit("live-bar", m.bar);
       else if (m.type === "state") this.ctx.desk.set(m.state);
       else if (m.type === "fill") this.ctx.journal("fill", fillText(m.fill), m.fill.ts);
     });

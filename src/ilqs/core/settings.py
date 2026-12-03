@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     voice_stt_model: str = "gemini-3.1-flash-lite,gemini-3-flash-preview"
     voice_tts_model: str = "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts"
     voice_tts_voice: str = "Kore"
+    #: Style direction Gemini TTS reads as delivery, not as words to say.
+    voice_tts_style: str = "Say briskly and clearly, like a trader on the desk:"
 
     @property
     def gemini_keys(self) -> list[str]:

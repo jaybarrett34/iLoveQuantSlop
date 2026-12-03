@@ -18,6 +18,7 @@ from ilqs.api.schemas import (
     DraftRequest,
     FlattenResponse,
     HealthResponse,
+    ModifyRequest,
     OkResponse,
     RejectRequest,
     StateMessage,
@@ -122,6 +123,12 @@ def draft(req: DraftRequest, c: Ctx) -> TicketView:
 def approve(req: ApproveRequest, c: Ctx) -> ApproveResult:
     """Human click: re-check and send a drafted ticket."""
     return c.desk.approve(req.client_id, req.ticket)
+
+
+@router.post("/orders/modify", response_model=DeskState)
+def modify(req: ModifyRequest, c: Ctx) -> DeskState:
+    """Human drag on the chart: move a working entry, stop or target."""
+    return c.desk.modify_line(req.order_id, req.price)
 
 
 @router.post("/orders/reject", response_model=OkResponse)

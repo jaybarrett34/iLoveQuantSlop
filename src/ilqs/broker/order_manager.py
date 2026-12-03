@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from ilqs.broker.account_guard import ExecutionGate
 from ilqs.broker.events import EventLog
-from ilqs.core.errors import IlqsError
+from ilqs.core.errors import ErrorCode, IlqsError
 from ilqs.core.interfaces import BrokerClient
 from ilqs.core.logging import get_logger, log_error
 from ilqs.core.models import BracketOrder, Fill
@@ -107,6 +107,26 @@ class OrderManager:
         n = self.broker.cancel_all()
         self.events.emit("cancel_all", cancelled=n)
         return n
+
+    def modify_line(self, order_id: str, price: float) -> None:
+        """Move one working order. Same gate as a submit.
+
+        Raises:
+            IlqsError: From the gate, ``E_CONFIG`` if the broker cannot modify, or
+                the broker's rejection.
+        """
+        fn = getattr(self.broker, "modify_line", None)
+        if not callable(fn):
+            raise IlqsError(ErrorCode.E_CONFIG, "this broker cannot modify orders")
+        with self._lock:
+            self._guarded("modify")
+            try:
+                fn(order_id, price)
+            except IlqsError as e:
+                log_error(log, e.code, "broker rejected modify", order_id=order_id)
+                self.events.emit("rejected", order_id=order_id, error_code=str(e.code))
+                raise
+            self.events.emit("order_modified", order_id=order_id, price=price)
 
     def flatten(self) -> list[Fill]:
         """Cancel working orders and close the position."""

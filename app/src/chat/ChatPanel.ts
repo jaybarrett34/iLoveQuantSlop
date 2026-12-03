@@ -48,7 +48,10 @@ interface ScopeCopy {
   chips: [string, (c: ChatPanel) => string][];
 }
 
-const SCOPES: Record<ChatScope, ScopeCopy> = {
+/** Scopes with their own panel; "voice" is the desk panel spoken aloud. */
+type PanelScope = Exclude<ChatScope, "voice">;
+
+const SCOPES: Record<PanelScope, ScopeCopy> = {
   desk: {
     title: "Assistant",
     intro:
@@ -91,13 +94,13 @@ const STAGE_TEXT: Record<ChatProgress["stage"], (p: ChatProgress) => string> = {
 };
 
 export interface ChatPanelOptions {
-  scope?: ChatScope;
+  scope?: PanelScope;
   compact?: boolean;
 }
 
 export class ChatPanel implements BacktestSink {
   readonly el: HTMLElement;
-  readonly scope: ChatScope;
+  readonly scope: PanelScope;
   private readonly log: HTMLElement;
   private readonly input: HTMLTextAreaElement;
   private readonly sendBtn: HTMLButtonElement;
@@ -277,7 +280,7 @@ export class ChatPanel implements BacktestSink {
 
   private startHandsFree(): void {
     if (!this.handsFree) {
-      this.handsFree = new HandsFree(this.ctx, { send: (t) => this.send(t) }, () =>
+      this.handsFree = new HandsFree(this.ctx, { send: (t) => this.send(t, "voice") }, () =>
         this.el.classList.remove("hf-on"),
       );
       this.el.appendChild(this.handsFree.el);
@@ -347,7 +350,7 @@ export class ChatPanel implements BacktestSink {
   }
 
   /** One turn. Resolves with the assistant's reply text (for hands-free voice). */
-  async send(text: string): Promise<string> {
+  async send(text: string, scope: ChatScope = this.scope): Promise<string> {
     this.busy = true;
     this.say("user", text);
     const status = h("span", { class: "pending-text", text: "Thinking" });
@@ -365,7 +368,7 @@ export class ChatPanel implements BacktestSink {
           text,
           model: this.ctx.model.get(),
           history: this.history.slice(-20),
-          scope: this.scope,
+          scope,
           strategy: this.ctx.activeStrategy.get(),
           chart: this.ctx.chart.get(),
         },

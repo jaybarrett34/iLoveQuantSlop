@@ -88,6 +88,8 @@ class ToolDeps:
         backtester: Replay and Monte Carlo runner (``replay_strategy``, ``run_monte_carlo``).
         notes_search: ``(query, k) -> hits`` over the research notes (``search_notes``).
         broker: Current account state (``get_position``).
+        desk_state: The desk's full state (balance, open and realized P&L, order
+            levels); ``get_position`` returns it when wired in.
         validate_spec: Extra validation for proposed specs (expression whitelist);
             raises on an invalid spec.
         is_confirmed: True only for a spec the human confirmed in the app.
@@ -101,6 +103,7 @@ class ToolDeps:
     backtester: BacktestRunner | None = None
     notes_search: NotesSearchFn | None = None
     broker: BrokerClient | None = None
+    desk_state: Callable[[], BaseModel] | None = None
     validate_spec: SpecValidator | None = None
     is_confirmed: ConfirmationCheck | None = None
     instrument: InstrumentSpec = MNQ
@@ -460,7 +463,10 @@ class DeskTools:
         return {"query": a.query, "hits": hits}
 
     def get_position(self, a: NoArgs) -> dict[str, Any]:
-        """Signed position, average price and working orders."""
+        """Account stats: balance, position, open and realized P&L, working orders and levels."""
+        if self.deps.desk_state is not None:
+            state = self.deps.desk_state().model_dump(mode="json")
+            return state | {"as_of": datetime.now(UTC).isoformat()}
         broker: BrokerClient = _need(self.deps.broker, "get_position", "broker")
         qty, avg = broker.position()
         return {
@@ -507,7 +513,11 @@ TOOL_DESCRIPTIONS: dict[str, tuple[str, type[BaseModel]]] = {
         "Search the trading research notes; returns note ids, titles and snippets.",
         SearchNotesArgs,
     ),
-    "get_position": ("Get the current position and working orders.", NoArgs),
+    "get_position": (
+        "Get account stats: balance, position and average price, open (unrealized) and "
+        "realized day P&L, fees, trades today, working orders and their price levels.",
+        NoArgs,
+    ),
 }
 TOOL_NAMES: tuple[str, ...] = tuple(TOOL_DESCRIPTIONS)
 

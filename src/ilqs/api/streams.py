@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from ilqs.api.protocols import StrategyStore
-from ilqs.api.schemas import BacktestErrorPayload, BacktestRequest, BarMessage
-from ilqs.broker.market_stream import MarketFeed
+from ilqs.api.schemas import BacktestErrorPayload, BacktestRequest, BarMessage, TickMessage
+from ilqs.broker.market_stream import MarketFeed, forming_of
 from ilqs.core.artifacts import RunArtifacts, new_run_id
 from ilqs.core.errors import ErrorCode, IlqsError
 from ilqs.core.interfaces import BacktestRunner
@@ -40,9 +40,17 @@ class MarketHub:
             messages (fills, state) to send after the bar.
     """
 
-    def __init__(self, feed: MarketFeed, on_bar: Callable[[Bar], list[Message]]) -> None:
+    def __init__(
+        self,
+        feed: MarketFeed,
+        on_bar: Callable[[Bar], list[Message]],
+        on_tick: Callable[[Bar], None] | None = None,
+        tick_interval: float = 0.25,
+    ) -> None:
         self.feed = feed
         self.on_bar = on_bar
+        self.on_tick = on_tick
+        self.tick_interval = tick_interval
         self.subscribers: set[asyncio.Queue[Message | None]] = set()
         self._task: asyncio.Task[None] | None = None
 
@@ -64,7 +72,20 @@ class MarketHub:
             with contextlib.suppress(asyncio.QueueFull):
                 q.put_nowait(item)
 
+    async def _ticker(self) -> None:
+        """Broadcast the forming bar whenever it changes, so the chart moves intra-minute."""
+        last: Bar | None = None
+        while True:
+            bar = forming_of(self.feed)
+            if bar is not None and bar != last:
+                last = bar
+                if self.on_tick is not None:
+                    self.on_tick(bar)
+                self.broadcast(TickMessage(bar=bar).model_dump(mode="json"))
+            await asyncio.sleep(self.tick_interval)
+
     async def _run(self) -> None:
+        ticker = asyncio.get_running_loop().create_task(self._ticker())
         try:
             async for bar in self.feed.stream():
                 extra = await asyncio.to_thread(self.on_bar, bar)
@@ -74,6 +95,7 @@ class MarketHub:
         except IlqsError as e:
             log_error(log, e.code, "market feed stopped", detail=e.message)
         finally:
+            ticker.cancel()
             self.broadcast(None)
 
     async def stop(self) -> None:

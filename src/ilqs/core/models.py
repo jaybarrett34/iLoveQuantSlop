@@ -410,6 +410,28 @@ class AccountInfo(Frozen):
     can_trade: bool
 
 
+class OrderLine(Frozen):
+    """One price level working at the broker, as the chart draws it.
+
+    ``order_id`` is what ``POST /orders/modify`` takes; empty means the level is
+    implied (a bracket leg that only exists once the entry fills) and cannot be moved.
+    """
+
+    order_id: str
+    kind: Literal["entry", "stop", "target"]
+    side: Side
+    qty: int
+    price: float
+
+
+class DayStats(Frozen):
+    """Realized results for the trading day, as the broker reports them."""
+
+    realized_pnl_usd: float = 0.0
+    fees_usd: float = 0.0
+    trades: int = 0
+
+
 class DeskState(Frozen):
     """Everything the live-orders bar shows."""
 
@@ -421,3 +443,8 @@ class DeskState(Frozen):
     auto_approve: bool
     auto_approved_today: int
     account: AccountInfo | None
+    lines: list[OrderLine] = Field(default_factory=list)
+    unrealized_pnl_usd: float = 0.0
+    realized_pnl_usd: float = 0.0
+    fees_usd: float = 0.0
+    trades_today: int = 0

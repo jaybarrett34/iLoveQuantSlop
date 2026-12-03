@@ -39,6 +39,13 @@ Rules:
 
 SCOPE_HINTS = {
     "desk": "",
+    "voice": (
+        "Hands-free voice: your final answer is read aloud. Use one or two short spoken "
+        "sentences, at most about 30 words. No lists, markdown, ids or tool names. Round "
+        "prices to the quarter point and say only the numbers that matter. When you draft "
+        "a ticket, do not repeat its levels; the app reads them back and asks for a "
+        "spoken confirm.\n"
+    ),
     "strategies": (
         "The trader is on the Strategies tab. Help design, compare and backtest the specs "
         "listed in the context. Do not draft orders here.\n"

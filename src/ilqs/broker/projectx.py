@@ -16,6 +16,7 @@ Endpoint map (``https://api.topstepx.com``):
     POST /api/Order/place            {accountId, contractId, type, side, size, limitPrice,
                                       stopLossBracket, takeProfitBracket, customTag}
     POST /api/Order/cancel           {accountId, orderId}
+    POST /api/Order/modify           {accountId, orderId, limitPrice | stopPrice}
     POST /api/Order/searchOpen       {accountId}
     POST /api/Position/searchOpen    {accountId}
     POST /api/Position/closeContract {accountId, contractId}
@@ -391,6 +392,23 @@ class ProjectXClient:
         await self._post(
             "/api/Order/cancel", {"accountId": int(account_id), "orderId": int(order_id)}
         )
+
+    async def modify_order(
+        self,
+        account_id: str,
+        order_id: str,
+        *,
+        limit_price: float | None = None,
+        stop_price: float | None = None,
+    ) -> None:
+        """Move a working order's limit or stop price."""
+        self._require_execution()
+        body: JsonDict = {"accountId": int(account_id), "orderId": int(order_id)}
+        if limit_price is not None:
+            body["limitPrice"] = limit_price
+        if stop_price is not None:
+            body["stopPrice"] = stop_price
+        await self._post("/api/Order/modify", body)
 
     async def close_position(self, account_id: str, contract_id: str) -> None:
         """Market-close the position in one contract."""

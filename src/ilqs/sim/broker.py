@@ -6,15 +6,18 @@ from dataclasses import dataclass, field
 from datetime import date, time
 from enum import StrEnum
 
+from ilqs.core.errors import ErrorCode, IlqsError
 from ilqs.core.models import (
     MNQ,
     AccountInfo,
     AccountKind,
     Bar,
     BracketOrder,
+    DayStats,
     Fill,
     FillReason,
     InstrumentSpec,
+    OrderLine,
     OrderType,
     Side,
     Trade,
@@ -174,6 +177,56 @@ class SimBroker:
             return 0, None
         cost = sum(b.order.qty * b.entry.price for b in held if b.entry is not None)
         return qty, cost / sum(b.order.qty for b in held)
+
+    def order_lines(self) -> list[OrderLine]:
+        """Working levels: entry, stop and target of each live bracket.
+
+        Ids are ``<client_id>:<kind>``, which ``modify_line`` takes.
+        """
+        out: list[OrderLine] = []
+        for b in self._live():
+            o = b.order
+            exit_side = Side.SELL if o.side is Side.BUY else Side.BUY
+            levels: list[tuple[str, Side, float | None]] = []
+            if b.state is LegState.PENDING:
+                levels.append(("entry", o.side, o.price))
+            if b.state in (LegState.PENDING, LegState.OPEN):
+                levels += [("stop", exit_side, o.stop_loss), ("target", exit_side, o.take_profit)]
+            for kind, side, px in levels:
+                if px is not None:
+                    out.append(
+                        OrderLine(
+                            order_id=f"{o.client_id}:{kind}",
+                            kind=kind,  # type: ignore[arg-type]
+                            side=side,
+                            qty=o.qty,
+                            price=px,
+                        )
+                    )
+        return out
+
+    def modify_line(self, order_id: str, price: float) -> None:
+        """Move a bracket's entry, stop or target. The bracket must stay valid."""
+        client_id, _, kind = order_id.rpartition(":")
+        b = self._brackets.get(client_id)
+        field_name = {"entry": "price", "stop": "stop_loss", "target": "take_profit"}.get(kind)
+        if b is None or field_name is None or b.state not in (LegState.PENDING, LegState.OPEN):
+            raise IlqsError(ErrorCode.E_DATA_MISSING, "no such working order", order_id=order_id)
+        if kind == "entry" and b.state is not LegState.PENDING:
+            raise IlqsError(ErrorCode.E_BROKER_REJECT, "entry already filled", order_id=order_id)
+        data = b.order.model_dump() | {field_name: self.spec.round_to_tick(price)}
+        try:
+            b.order = BracketOrder.model_validate(data)
+        except ValueError as e:
+            raise IlqsError(
+                ErrorCode.E_BROKER_REJECT, "invalid bracket", detail=str(e)[:200]
+            ) from e
+
+    def day_stats(self) -> DayStats:
+        """Realized P&L and round trips of the current simulated day."""
+        day = self._day
+        today = [t for t in self.trades if day is None or Session.trading_day(t.exit_ts) == day]
+        return DayStats(realized_pnl_usd=sum(t.pnl_usd for t in today), trades=len(today))
 
     # ── simulation ──────────────────────────────────────────────────────────
 

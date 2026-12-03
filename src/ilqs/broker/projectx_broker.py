@@ -9,17 +9,29 @@ Report:
 
 from __future__ import annotations
 
-from collections.abc import Coroutine
-from datetime import datetime
+import time
+from collections.abc import Callable, Coroutine
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
+from zoneinfo import ZoneInfo
 
 from ilqs.broker.account_guard import AccountGuard
 from ilqs.broker.bridge import AsyncBridge
 from ilqs.broker.projectx import JsonDict, ProjectXClient
 from ilqs.core.errors import ErrorCode, IlqsError
-from ilqs.core.models import AccountInfo, Bar, BracketOrder, Fill
+from ilqs.core.models import MNQ, AccountInfo, Bar, BracketOrder, DayStats, Fill, OrderLine, Side
 
 T = TypeVar("T")
+
+CT = ZoneInfo("America/Chicago")
+LIMIT, STOP, TRAIL_STOP = 1, 4, 5
+
+
+def session_start(now: datetime) -> datetime:
+    """Start of the CME trading day containing ``now``: 17:00 Central the evening before."""
+    ct = now.astimezone(CT)
+    day = ct.date() if ct.hour >= 17 else (ct - timedelta(days=1)).date()
+    return datetime(day.year, day.month, day.day, 17, tzinfo=CT).astimezone(UTC)
 
 
 class ProjectXBroker:
@@ -51,6 +63,23 @@ class ProjectXBroker:
         self._account: AccountInfo | None = None
         self._contract: str | None = None
         self._orders: dict[str, BracketOrder] = {}
+        self._cache: dict[str, tuple[float, Any]] = {}
+
+    CACHE_S = 1.5
+    STATS_CACHE_S = 5.0
+
+    def _cached(self, key: str, fn: Callable[[], T], ttl: float | None = None) -> T:
+        """Short-lived read cache so frequent state polls stay under the gateway limit."""
+        hit = self._cache.get(key)
+        now = time.monotonic()
+        if hit is not None and now - hit[0] < (self.CACHE_S if ttl is None else ttl):
+            return hit[1]  # type: ignore[no-any-return]
+        value = fn()
+        self._cache[key] = (now, value)
+        return value
+
+    def _invalidate(self) -> None:
+        self._cache.clear()
 
     def _run(self, coro: Coroutine[Any, Any, T]) -> T:
         return self.bridge.run(coro)
@@ -91,9 +120,12 @@ class ProjectXBroker:
         """1-minute bars of the active contract in ``[start, end]``."""
         return self._run(self.client.retrieve_bars(self.contract_id(), start, end))
 
+    def _open_rows(self) -> list[JsonDict]:
+        acct = self.account().account_id
+        return self._cached("orders", lambda: self._run(self.client.open_orders(acct)))
+
     def _open_by_tag(self) -> dict[str, JsonDict]:
-        rows = self._run(self.client.open_orders(self.account().account_id))
-        return {str(r["customTag"]): r for r in rows if r.get("customTag")}
+        return {str(r["customTag"]): r for r in self._open_rows() if r.get("customTag")}
 
     def submit(self, order: BracketOrder) -> str:
         """Place the bracket unless an order with its ``client_id`` tag is already working."""
@@ -102,6 +134,7 @@ class ProjectXBroker:
         if existing is not None:
             return str(existing.get("id", ""))
         acct = self.account().account_id
+        self._invalidate()
         return self._run(self.client.place_bracket(acct, self.contract_id(), order))
 
     def cancel_all(self) -> int:
@@ -111,6 +144,7 @@ class ProjectXBroker:
         for r in rows:
             self._run(self.client.cancel_order(acct, str(r["id"])))
         self._orders.clear()
+        self._invalidate()
         return len(rows)
 
     def flatten(self) -> list[Fill]:
@@ -123,6 +157,7 @@ class ProjectXBroker:
         qty, _ = self.position()
         if qty:
             self._run(self.client.close_position(self.account().account_id, self.contract_id()))
+        self._invalidate()
         return []
 
     def working_orders(self) -> list[BracketOrder]:
@@ -133,8 +168,79 @@ class ProjectXBroker:
     def position(self) -> tuple[int, float | None]:
         """Signed size and average price in the active contract."""
         contract = self.contract_id()
-        for p in self._run(self.client.open_positions(self.account().account_id)):
+        acct = self.account().account_id
+        rows = self._cached("positions", lambda: self._run(self.client.open_positions(acct)))
+        for p in rows:
             if p.get("contractId") == contract:
                 sign = 1 if int(p.get("type", 1)) == 1 else -1
                 return sign * int(p.get("size", 0)), float(p.get("averagePrice", 0.0))
         return 0, None
+
+    def order_lines(self) -> list[OrderLine]:
+        """Every working price level in the contract, read from the gateway.
+
+        A limit or stop on the opposite side of an open position is its target or
+        stop; anything else is an entry. A known bracket whose entry has not filled
+        also gets its implied stop and target (``order_id`` empty: they do not exist
+        at the broker until the fill).
+        """
+        contract = self.contract_id()
+        qty, _ = self.position()
+        out: list[OrderLine] = []
+        for r in self._open_rows():
+            if r.get("contractId") != contract:
+                continue
+            side = Side.BUY if int(r.get("side", 0)) == 0 else Side.SELL
+            typ = int(r.get("type", 0))
+            is_stop = typ in (STOP, TRAIL_STOP)
+            raw = r.get("stopPrice") if is_stop else r.get("limitPrice")
+            if raw is None:
+                continue
+            exit_leg = qty != 0 and (side is Side.SELL) == (qty > 0)
+            kind = ("stop" if is_stop else "target") if exit_leg else "entry"
+            out.append(
+                OrderLine(
+                    order_id=str(r.get("id", "")),
+                    kind=kind,
+                    side=side,
+                    qty=int(r.get("size", 0)),
+                    price=float(raw),
+                )
+            )
+            order = self._orders.get(str(r.get("customTag") or ""))
+            if kind == "entry" and order is not None:
+                exit_side = Side.SELL if side is Side.BUY else Side.BUY
+                for k, px in (("stop", order.stop_loss), ("target", order.take_profit)):
+                    out.append(
+                        OrderLine(order_id="", kind=k, side=exit_side, qty=order.qty, price=px)
+                    )
+        return out
+
+    def modify_line(self, order_id: str, price: float) -> None:
+        """Move one working order (entry limit, stop or target) to ``price``."""
+        row = next((r for r in self._open_rows() if str(r.get("id")) == order_id), None)
+        if row is None:
+            raise IlqsError(ErrorCode.E_DATA_MISSING, "no such working order", order_id=order_id)
+        px = MNQ.round_to_tick(price)
+        acct = self.account().account_id
+        if int(row.get("type", 0)) in (STOP, TRAIL_STOP):
+            self._run(self.client.modify_order(acct, order_id, stop_price=px))
+        else:
+            self._run(self.client.modify_order(acct, order_id, limit_price=px))
+        self._invalidate()
+
+    def day_stats(self) -> DayStats:
+        """Realized P&L, fees and round trips since the 17:00 CT session open."""
+
+        def load() -> DayStats:
+            now = datetime.now(UTC)
+            acct = self.account().account_id
+            rows = self._run(self.client.search_trades(acct, session_start(now), now))
+            closed = [r for r in rows if r.get("profitAndLoss") is not None and not r.get("voided")]
+            return DayStats(
+                realized_pnl_usd=sum(float(r["profitAndLoss"]) for r in closed),
+                fees_usd=sum(float(r.get("fees") or 0.0) for r in rows if not r.get("voided")),
+                trades=len(closed),
+            )
+
+        return self._cached("stats", load, self.STATS_CACHE_S)

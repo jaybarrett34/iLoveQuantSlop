@@ -85,12 +85,21 @@ class BarMessage(Body):
     bar: Bar
 
 
+class TickMessage(Body):
+    """The forming (not yet closed) 1-minute bar, sent several times a second."""
+
+    type: Literal["tick"] = "tick"
+    bar: Bar
+
+
 class FillMessage(Body):
     type: Literal["fill"] = "fill"
     fill: Fill
 
 
-MarketMessage = Annotated[StateMessage | BarMessage | FillMessage, Field(discriminator="type")]
+MarketMessage = Annotated[
+    StateMessage | BarMessage | TickMessage | FillMessage, Field(discriminator="type")
+]
 
 
 # ── chat ─────────────────────────────────────────────────────────────────────
@@ -108,7 +117,7 @@ class ChartContext(Loose):
     emas: list[int] = Field(default_factory=list, max_length=6)
 
 
-ChatScope = Literal["desk", "strategies", "results", "journal"]
+ChatScope = Literal["desk", "voice", "strategies", "results", "journal"]
 
 
 class ChatRequest(Loose):
@@ -267,6 +276,13 @@ class ApproveResult(Body):
 
 class RejectRequest(Loose):
     client_id: str = Field(pattern=CLIENT_ID)
+
+
+class ModifyRequest(Loose):
+    """A chart drag: move one working order (``OrderLine.order_id``) to ``price``."""
+
+    order_id: str = Field(min_length=1, max_length=80)
+    price: float = Field(gt=0)
 
 
 class OkResponse(Body):
@@ -509,6 +525,7 @@ RESPONSE_MODELS: tuple[type[BaseModel], ...] = (
     BarsResponse,
     StateMessage,
     BarMessage,
+    TickMessage,
     FillMessage,
     DeskState,
     ChatReply,
@@ -563,6 +580,7 @@ REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     DraftRequest,
     ApproveRequest,
     RejectRequest,
+    ModifyRequest,
     SwitchRequest,
     LabelSaveRequest,
     ModelSettingsUpdate,

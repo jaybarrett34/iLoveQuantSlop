@@ -9,7 +9,6 @@
  */
 
 import type { Ctx } from "../app/context";
-import type { DeskState } from "../api/types";
 import { BarBook } from "../chart/aggregate";
 import type { PriceLineSpec } from "../chart/PriceChart";
 import { PriceChart } from "../chart/PriceChart";
@@ -170,7 +169,9 @@ export class ChartPanel {
       if (cur) this.live.pushBar(cur);
       this.renderLiveHeader();
     });
-    ctx.desk.subscribe((s) => this.renderWorking(s));
+    ctx.desk.subscribe(() => this.renderLines());
+    ctx.pending.subscribe(() => this.renderLines());
+    this.live.onLineDrag((id, p) => void this.onLineDrag(id, p));
     this.render();
   }
 
@@ -255,22 +256,67 @@ export class ChartPanel {
   private static readonly HISTORY_TRIES = 8;
   private static readonly MIN_HISTORY = 30;
 
-  private renderWorking(s: DeskState | null): void {
+  /**
+   * Lines on the live chart: what is working at the broker (draggable when the broker
+   * can modify it), the position's average, and the pending ticket's draft levels.
+   */
+  private renderLines(): void {
+    const s = this.ctx.desk.get();
     const lines: PriceLineSpec[] = [];
-    const w = s?.working[0];
-    if (w?.price != null) {
-      lines.push({
-        price: w.price,
-        title: `${w.side === "buy" ? "BUY" : "SELL"} LMT`,
-        kind: "entry",
-      });
-      lines.push({ price: w.stop_loss, title: "SL", kind: "stop" });
-      lines.push({ price: w.take_profit, title: "TP", kind: "target" });
+    if (s?.lines) {
+      for (const l of s.lines) {
+        const label = { entry: `${l.side === "buy" ? "BUY" : "SELL"} LMT ${l.qty}`, stop: "SL", target: "TP" }[l.kind];
+        lines.push({ price: l.price, title: label, kind: l.kind, id: l.order_id || undefined });
+      }
+    } else {
+      const w = s?.working[0];
+      if (w?.price != null) {
+        lines.push({ price: w.price, title: `${w.side === "buy" ? "BUY" : "SELL"} LMT`, kind: "entry" });
+        lines.push({ price: w.stop_loss, title: "SL", kind: "stop" });
+        lines.push({ price: w.take_profit, title: "TP", kind: "target" });
+      }
     }
     if (s && s.position_qty !== 0 && s.position_avg !== null) {
-      lines.push({ price: s.position_avg, title: `POS ${s.position_qty}`, kind: "entry" });
+      const open = s.unrealized_pnl_usd;
+      const tag = open === undefined ? "" : ` ${usd(open)}`;
+      lines.push({ price: s.position_avg, title: `POS ${s.position_qty}${tag}`, kind: "entry" });
+    }
+    const t = this.ctx.pending.get()?.ticket;
+    if (t && t.price != null) {
+      const side = t.side === "buy" ? "BUY" : "SELL";
+      lines.push({ price: t.price, title: `DRAFT ${side} ${t.qty}`, kind: "entry", id: "draft:price", draft: true });
+      lines.push({ price: t.stop_loss, title: "DRAFT SL", kind: "stop", id: "draft:stop_loss", draft: true });
+      lines.push({ price: t.take_profit, title: "DRAFT TP", kind: "target", id: "draft:take_profit", draft: true });
     }
     this.live.setPriceLines(lines);
+  }
+
+  private async onLineDrag(id: string, p: number): Promise<void> {
+    if (id.startsWith("draft:")) {
+      const pending = this.ctx.pending.get();
+      if (!pending) return this.renderLines();
+      const field = id.slice("draft:".length) as "price" | "stop_loss" | "take_profit";
+      const next = { ...pending.ticket, [field]: p };
+      const entry = next.price ?? 0;
+      const ok =
+        next.side === "buy"
+          ? next.stop_loss < entry && entry < next.take_profit
+          : next.take_profit < entry && entry < next.stop_loss;
+      if (!ok) {
+        this.ctx.toast("The stop and target must stay on either side of the entry.", "error");
+        return this.renderLines();
+      }
+      this.ctx.editPending(next);
+      return;
+    }
+    try {
+      const state = await this.ctx.api.modifyLine(id, p);
+      this.ctx.desk.set(state);
+      this.ctx.journal("order", `Moved order to ${price(p)}`);
+    } catch (err) {
+      this.ctx.toast(`Not moved: ${(err as Error).message}`, "error");
+      this.renderLines();
+    }
   }
 
   private renderLiveHeader(): void {

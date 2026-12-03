@@ -207,3 +207,47 @@ def test_fake_mode_comes_from_settings_not_the_environment(settings, monkeypatch
     monkeypatch.delenv("ILQS_PROVIDER")
     settings.provider = "fake"
     assert build_services(settings).fake is True
+
+
+def test_a_ticket_moved_on_the_chart_is_sent_as_moved(client, desk):
+    t = client.post("/orders/draft", json=ticket(client)).json()["ticket"]
+    moved = {**t, "stop_loss": t["stop_loss"] + 2}
+    res = client.post("/orders/approve", json={"client_id": t["client_id"], "ticket": moved})
+    assert res.json()["accepted"] is True
+    sent = desk.broker.working_orders()[0]
+    assert sent.stop_loss == moved["stop_loss"]
+
+
+def test_state_carries_levels_and_day_stats(client):
+    cid = client.post("/orders/draft", json=ticket(client)).json()["ticket"]["client_id"]
+    state = client.post("/orders/approve", json={"client_id": cid}).json()["state"]
+    kinds = sorted(ln["kind"] for ln in state["lines"])
+    assert kinds == ["entry", "stop", "target"]
+    assert state["unrealized_pnl_usd"] == 0.0
+    assert state["trades_today"] == 0
+
+
+def test_dragging_a_working_stop_moves_it(client, desk):
+    cid = client.post("/orders/draft", json=ticket(client)).json()["ticket"]["client_id"]
+    client.post("/orders/approve", json={"client_id": cid})
+    stop = desk.broker.working_orders()[0].stop_loss
+    state = client.post(
+        "/orders/modify", json={"order_id": f"{cid}:stop", "price": stop + 1.1}
+    ).json()
+    lines = {ln["kind"]: ln["price"] for ln in state["lines"]}
+    assert lines["stop"] == stop + 1.0
+
+
+def test_modify_of_an_unknown_order_is_an_error(client):
+    r = client.post("/orders/modify", json={"order_id": "nope:stop", "price": 1.0})
+    assert r.status_code >= 400
+
+
+def test_forming_bar_makes_the_last_price_live(desk):
+    desk.prime()
+    last = desk.bars[-1]
+    forming = last.model_copy(update={"ts": last.ts + timedelta(minutes=1), "c": last.c + 3})
+    desk.on_tick(forming)
+    assert desk.last_price == last.c + 3
+    desk.on_bar(forming)
+    assert desk.last_price == forming.c

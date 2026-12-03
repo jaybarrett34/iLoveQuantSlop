@@ -40,9 +40,11 @@ from ilqs.core.models import (
     MNQ,
     Bar,
     BracketOrder,
+    DayStats,
     DeskState,
     Fill,
     GuardrailVerdict,
+    OrderLine,
     OrderSource,
 )
 from ilqs.core.settings import Settings
@@ -95,6 +97,7 @@ class Desk:
         self.drafts: dict[str, BracketOrder] = {}
         self._lock = threading.RLock()
         self._primed = False
+        self._tick: Bar | None = None
 
     # ── market state ────────────────────────────────────────────────────────
 
@@ -132,6 +135,12 @@ class Desk:
             msgs.append(StateMessage(state=self.state()).model_dump(mode="json"))
             return msgs
 
+    def on_tick(self, bar: Bar) -> None:
+        """Record the forming bar so ``last_price`` is live between bar closes."""
+        with self._lock:
+            if not self.bars or bar.ts > self.bars[-1].ts:
+                self._tick = bar
+
     def on_reconnect(self) -> None:
         """Reconcile with the broker after the market connection comes back."""
         with self._lock:
@@ -151,7 +160,10 @@ class Desk:
 
     @property
     def last_price(self) -> float | None:
-        """Close of the last bar."""
+        """Latest trade: the forming bar's close, else the last closed bar's."""
+        tick = self._tick
+        if tick is not None and (not self.bars or tick.ts > self.bars[-1].ts):
+            return tick.c
         return self.bars[-1].c if self.bars else None
 
     def guard_state(self) -> GuardState:
@@ -168,10 +180,45 @@ class Desk:
             paper=not self.live,
         )
 
+    def day_stats(self) -> DayStats:
+        """Realized day results from the broker (zeros when it cannot say)."""
+        fn = getattr(self.broker, "day_stats", None)
+        if not callable(fn):
+            return DayStats()
+        try:
+            stats = fn()
+        except IlqsError as e:
+            log_error(log, e.code, "day stats failed", detail=e.message)
+            return DayStats()
+        return stats if isinstance(stats, DayStats) else DayStats()
+
+    def unrealized(self, qty: int, avg: float | None) -> float:
+        """Open P&L of the position at the latest trade."""
+        last = self.last_price
+        if not qty or avg is None or last is None:
+            return 0.0
+        return (last - avg) * qty * MNQ.point_value
+
+    def order_lines(self) -> list[OrderLine]:
+        """Working price levels for the chart (empty for brokers that cannot say)."""
+        fn = getattr(self.broker, "order_lines", None)
+        if not callable(fn):
+            return []
+        try:
+            lines = fn()
+        except IlqsError as e:
+            log_error(log, e.code, "order lines failed", detail=e.message)
+            return []
+        return list(lines)
+
     def day_pnl(self) -> float:
-        """Day P&L as the broker reports it (0 when it does not)."""
-        value = getattr(self.broker, "day_pnl_usd", 0.0)
-        return float(value) if isinstance(value, int | float) else 0.0
+        """Day P&L: realized net of fees plus open P&L; a broker's own figure wins."""
+        value = getattr(self.broker, "day_pnl_usd", None)
+        if isinstance(value, int | float):
+            return float(value)
+        stats = self.day_stats()
+        qty, avg = self.broker.position()
+        return stats.realized_pnl_usd - stats.fees_usd + self.unrealized(qty, avg)
 
     # ── tickets ─────────────────────────────────────────────────────────────
 
@@ -286,6 +333,17 @@ class Desk:
             if draft is None and ticket is not None and ticket.client_id == client_id:
                 draft = ticket
                 self.drafts[client_id] = ticket
+            elif (
+                draft is not None
+                and ticket is not None
+                and ticket.client_id == client_id
+                and not self.orders.was_sent(client_id)
+                and ticket != draft
+            ):
+                # Edited on the chart before approval: keep the draft's origin.
+                draft = ticket.model_copy(update={"source": draft.source})
+                self.drafts[client_id] = draft
+                self.events.emit("ticket_edited", **draft.model_dump(mode="json"))
             if draft is None:
                 raise IlqsError(ErrorCode.E_DATA_MISSING, "no such ticket", client_id=client_id)
             human = draft.source is OrderSource.HUMAN
@@ -353,16 +411,42 @@ class Desk:
         self.prime()
         with self._lock:
             qty, avg = self.broker.position()
+            stats = self.day_stats()
+            open_pnl = self.unrealized(qty, avg)
+            own = getattr(self.broker, "day_pnl_usd", None)
+            day = (
+                float(own)
+                if isinstance(own, int | float)
+                else stats.realized_pnl_usd - stats.fees_usd + open_pnl
+            )
             return DeskState(
                 last_price=self.last_price,
                 position_qty=qty,
                 position_avg=avg,
                 working=self.broker.working_orders(),
-                day_pnl_usd=self.day_pnl(),
+                day_pnl_usd=day,
                 auto_approve=self.policy.enabled,
                 auto_approved_today=self.policy.approved_today(self.now()),
                 account=self.broker.account(),
+                lines=self.order_lines(),
+                unrealized_pnl_usd=open_pnl,
+                realized_pnl_usd=stats.realized_pnl_usd,
+                fees_usd=stats.fees_usd,
+                trades_today=stats.trades,
             )
+
+    def modify_line(self, order_id: str, price: float) -> DeskState:
+        """Human drag on the chart: move one working order, then return the new state.
+
+        Raises:
+            IlqsError: From the execution gate, ``E_CONFIG`` when the broker cannot
+                modify, or the broker's own rejection.
+        """
+        if price <= 0:
+            raise IlqsError(ErrorCode.E_GUARDRAIL_BLOCK, "price must be positive")
+        with self._lock:
+            self.orders.modify_line(order_id, MNQ.round_to_tick(price))
+            return self.state()
 
 
 class DeskFirstBars:

@@ -2,8 +2,10 @@
 
 import type { Ctx } from "../app/context";
 import type {
+  ApproveResult,
   BacktestMode,
   BacktestStats,
+  BracketOrder,
   CheckResult,
   Fill,
   MonteCarloSummary,
@@ -112,24 +114,46 @@ export function errorText(code: string, message: string): string {
   return `${body || "Something went wrong"} (${code})`;
 }
 
-/** Order ticket with Approve limit / Reject. Approve re-checks and sends via POST /orders/approve. */
+/** Risk line for a bracket: dollars and ticks at risk, reward and R multiple. */
+function riskText(t: BracketOrder): string {
+  const entry = t.price ?? 0;
+  const riskTicks = ticks(Math.abs(entry - t.stop_loss));
+  const rewardTicks = ticks(Math.abs(t.take_profit - entry));
+  const risk = riskTicks * TICK_VALUE * t.qty;
+  const reward = rewardTicks * TICK_VALUE * t.qty;
+  const r = riskTicks ? rewardTicks / riskTicks : 0;
+  return `Risk ${usd(risk, false)} (${plural(riskTicks, "tick")}) to make ${usd(reward, false)}, ${num(r, 1)}R`;
+}
+
+/** One sentence for reading a ticket aloud. */
+export function ticketSpeech(t: BracketOrder): string {
+  return `${t.side === "buy" ? "Buy" : "Sell"} ${t.qty} M N Q, limit ${price(t.price)}, stop ${price(t.stop_loss)}, target ${price(t.take_profit)}.`;
+}
+
+/**
+ * Order ticket with Approve limit / Reject. While unanswered it is the app's pending
+ * ticket: its levels show on the chart and can be dragged there, and hands-free voice
+ * can confirm it. Approve re-runs the guardrail on the server and sends via
+ * POST /orders/approve, with the edited ticket if it was moved.
+ */
 export class TicketCard {
   readonly el: HTMLElement;
   private readonly approveBtn: HTMLButtonElement;
   private readonly rejectBtn: HTMLButtonElement;
   private readonly state: HTMLElement;
+  private readonly head: HTMLElement;
+  private readonly grid: HTMLElement;
+  private readonly riskEl: HTMLElement;
+  private ticket: BracketOrder;
+  private edited = false;
+  private done = false;
+  private unsub: (() => void) | null = null;
 
   constructor(
     private readonly ctx: Ctx,
     private readonly a: TicketView,
   ) {
-    const t = a.ticket;
-    const entry = t.price ?? 0;
-    const riskTicks = ticks(Math.abs(entry - t.stop_loss));
-    const rewardTicks = ticks(Math.abs(t.take_profit - entry));
-    const risk = riskTicks * TICK_VALUE * t.qty;
-    const reward = rewardTicks * TICK_VALUE * t.qty;
-    const r = riskTicks ? rewardTicks / riskTicks : 0;
+    this.ticket = a.ticket;
     const checks = a.verdict.checks;
     const passed = checks.filter((c) => c.passed).length;
 
@@ -155,28 +179,17 @@ export class TicketCard {
     this.approveBtn = button("Approve limit", () => void this.approve(), "primary");
     this.rejectBtn = button("Reject", () => this.reject(), "secondary");
     this.state = h("span", { class: "ticket-state muted", role: "status" });
+    this.head = h("div", { class: "ticket-head" });
+    this.grid = h("div", { class: "kv-grid" });
+    this.riskEl = h("div", { class: "risk-line" });
+    this.renderLevels();
 
     this.el = card(
       "Order ticket",
       "Order ticket",
-      h(
-        "div",
-        { class: "ticket-head" },
-        h("span", { class: "ticket-side", data: { side: t.side }, text: sideLabel(t.side) }),
-        h("span", { class: "mono", text: `${t.qty} MNQ limit ${price(t.price)}` }),
-      ),
-      h(
-        "div",
-        { class: "kv-grid" },
-        kv("Limit", price(t.price)),
-        kv("Qty", String(t.qty)),
-        kv("Stop", price(t.stop_loss)),
-        kv("Target", price(t.take_profit)),
-      ),
-      h("div", {
-        class: "risk-line",
-        text: `Risk ${usd(risk, false)} (${plural(riskTicks, "tick")}) to make ${usd(reward, false)}, ${num(r, 1)}R`,
-      }),
+      this.head,
+      this.grid,
+      this.riskEl,
       confidenceLine(a),
       details,
       h("div", { class: "card-actions" }, this.approveBtn, this.rejectBtn, this.state),
@@ -184,9 +197,50 @@ export class TicketCard {
     if (a.submitted) {
       this.lock(`Auto-approved, order ${a.submitted.broker_order_id}`);
       this.el.dataset.state = "approved";
-    } else if (!a.verdict.passed) {
-      this.approveBtn.disabled = true;
-      this.state.textContent = "Guardrail blocked this ticket.";
+      return;
+    }
+    if (!a.verdict.passed) {
+      this.state.textContent = "Guardrail flagged this ticket. Move it on the chart; approve re-checks.";
+    } else {
+      this.state.textContent = "Drag its lines on the chart to adjust.";
+    }
+    this.ctx.pending.set({
+      ticket: this.ticket,
+      approve: () => this.approve(),
+      reject: () => this.reject(),
+    });
+    this.unsub = this.ctx.pending.subscribe((p) => {
+      if (this.done || !p || p.ticket.client_id !== this.ticket.client_id) return;
+      if (p.ticket !== this.ticket) {
+        this.ticket = p.ticket;
+        this.edited = true;
+        this.renderLevels();
+      }
+    });
+  }
+
+  private renderLevels(): void {
+    const t = this.ticket;
+    this.head.replaceChildren(
+      h("span", { class: "ticket-side", data: { side: t.side }, text: sideLabel(t.side) }),
+      h("span", { class: "mono", text: `${t.qty} MNQ limit ${price(t.price)}` }),
+    );
+    this.grid.replaceChildren(
+      kv("Limit", price(t.price)),
+      kv("Qty", String(t.qty)),
+      kv("Stop", price(t.stop_loss)),
+      kv("Target", price(t.take_profit)),
+    );
+    this.riskEl.textContent = riskText(t);
+  }
+
+  /** Stop being the pending ticket. */
+  private release(): void {
+    this.done = true;
+    this.unsub?.();
+    this.unsub = null;
+    if (this.ctx.pending.get()?.ticket.client_id === this.ticket.client_id) {
+      this.ctx.pending.set(null);
     }
   }
 
@@ -196,32 +250,40 @@ export class TicketCard {
     this.state.textContent = text;
   }
 
-  private async approve(): Promise<void> {
-    const t = this.a.ticket;
+  private async approve(): Promise<ApproveResult | null> {
+    if (this.done) return null;
+    const t = this.ticket;
     this.lock("Sending");
     try {
-      const res = await this.ctx.api.approve(t.client_id);
+      const res = await this.ctx.api.approve(t.client_id, this.edited ? t : undefined);
       await this.ctx.refreshDesk();
       if (!res.accepted) {
-        this.lock(res.message || "Refused by the guardrail");
+        this.approveBtn.disabled = false;
+        this.rejectBtn.disabled = false;
+        this.state.textContent = res.message || "Refused by the guardrail";
         this.el.dataset.state = "refused";
-        return;
+        return res;
       }
+      this.release();
       this.lock(res.message || "Working at broker");
       this.el.dataset.state = "approved";
       this.ctx.journal("order", `Approved ${sideLabel(t.side)} ${t.qty} limit ${price(t.price)}`);
+      return res;
     } catch (err) {
       this.approveBtn.disabled = false;
       this.rejectBtn.disabled = false;
       this.state.textContent = `Not sent: ${(err as Error).message}`;
+      return null;
     }
   }
 
   /** Local only: an unapproved ticket is never sent, so there is nothing to undo. */
   private reject(): void {
+    if (this.done) return;
+    this.release();
     this.lock("Rejected");
     this.el.dataset.state = "rejected";
-    this.ctx.journal("order", `Rejected ticket ${this.a.ticket.client_id}`);
+    this.ctx.journal("order", `Rejected ticket ${this.ticket.client_id}`);
   }
 }
 

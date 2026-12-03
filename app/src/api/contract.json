@@ -246,6 +246,11 @@
         "auto_approve",
         "auto_approved_today",
         "account",
+        "lines",
+        "unrealized_pnl_usd",
+        "realized_pnl_usd",
+        "fees_usd",
+        "trades_today",
         "cancelled"
       ],
       "required": [
@@ -384,7 +389,12 @@
         "day_pnl_usd",
         "auto_approve",
         "auto_approved_today",
-        "account"
+        "account",
+        "lines",
+        "unrealized_pnl_usd",
+        "realized_pnl_usd",
+        "fees_usd",
+        "trades_today"
       ],
       "required": [
         "last_price",
@@ -496,6 +506,11 @@
         "auto_approve",
         "auto_approved_today",
         "account",
+        "lines",
+        "unrealized_pnl_usd",
+        "realized_pnl_usd",
+        "fees_usd",
+        "trades_today",
         "fills"
       ],
       "required": [
@@ -674,6 +689,16 @@
       ],
       "required": []
     },
+    "ModifyRequest": {
+      "fields": [
+        "order_id",
+        "price"
+      ],
+      "required": [
+        "order_id",
+        "price"
+      ]
+    },
     "MonteCarloSummary": {
       "fields": [
         "runs",
@@ -744,6 +769,22 @@
         "ok"
       ],
       "required": []
+    },
+    "OrderLine": {
+      "fields": [
+        "order_id",
+        "kind",
+        "side",
+        "qty",
+        "price"
+      ],
+      "required": [
+        "order_id",
+        "kind",
+        "side",
+        "qty",
+        "price"
+      ]
     },
     "ProjectXAccount": {
       "fields": [
@@ -982,6 +1023,15 @@
       ],
       "required": [
         "enabled"
+      ]
+    },
+    "TickMessage": {
+      "fields": [
+        "type",
+        "bar"
+      ],
+      "required": [
+        "bar"
       ]
     },
     "TicketView": {

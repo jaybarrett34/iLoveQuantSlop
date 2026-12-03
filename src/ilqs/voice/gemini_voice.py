@@ -123,9 +123,13 @@ class GeminiVoice:
         resp = self._generate(self.settings.voice_stt_model, body)
         return " ".join(p.get("text", "") for p in _parts(resp)).strip()
 
+    def _styled(self, text: str) -> str:
+        style = self.settings.voice_tts_style.strip()
+        return f"{style} {speakable(text)}" if style else speakable(text)
+
     def speak(self, text: str, voice: str | None = None) -> Speech:
         body = {
-            "contents": [{"role": "user", "parts": [{"text": speakable(text)}]}],
+            "contents": [{"role": "user", "parts": [{"text": self._styled(text)}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {

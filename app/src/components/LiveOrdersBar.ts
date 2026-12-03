@@ -3,7 +3,9 @@
 import type { Ctx } from "../app/context";
 import type { BracketOrder, DeskState } from "../api/types";
 import { button, h } from "../lib/dom";
-import { plural, price, sideLabel, usd } from "../lib/format";
+import { TICK, TICK_VALUE, plural, price, sideLabel, usd } from "../lib/format";
+
+const POINT_VALUE = TICK_VALUE / TICK;
 
 function cell(label: string): { el: HTMLElement; value: HTMLElement } {
   const value = h("span", { class: "lob-value" });
@@ -27,6 +29,9 @@ export class LiveOrdersBar {
     const pos = cell("Position");
     const working = cell("Working");
     const pnl = cell("Day P&L");
+    const open = cell("Open P&L");
+    const realized = cell("Realized");
+    const balance = cell("Balance");
     const auto = cell("Auto-approve");
     working.el.classList.add("lob-working");
 
@@ -41,19 +46,41 @@ export class LiveOrdersBar {
         data: { panel: "live-orders" },
         aria: { label: "Live orders" },
       },
-      h("div", { class: "lob-cells" }, last.el, pos.el, working.el, pnl.el, auto.el),
+      h(
+        "div",
+        { class: "lob-cells" },
+        last.el,
+        pos.el,
+        working.el,
+        open.el,
+        realized.el,
+        pnl.el,
+        balance.el,
+        auto.el,
+      ),
       h("div", { class: "lob-actions" }, cancel, flat),
     );
 
-    ctx.desk.subscribe((s) => this.render(s, { last, pos, working, pnl, auto }));
+    const cells = { last, pos, working, pnl, open, realized, balance, auto };
+    ctx.desk.subscribe((s) => this.render(s, cells));
+    // Open P&L follows every tick, not just the state polls.
     ctx.bus.on("live-bar", (b) => {
       last.value.textContent = price(b.c);
+      const s = ctx.desk.get();
+      if (s && s.position_qty !== 0 && s.position_avg !== null) {
+        const v = (b.c - s.position_avg) * s.position_qty * POINT_VALUE;
+        open.value.textContent = usd(v);
+        open.value.dataset.sign = v > 0 ? "up" : v < 0 ? "down" : "flat";
+      }
     });
   }
 
   private render(
     s: DeskState | null,
-    c: Record<"last" | "pos" | "working" | "pnl" | "auto", { value: HTMLElement }>,
+    c: Record<
+      "last" | "pos" | "working" | "pnl" | "open" | "realized" | "balance" | "auto",
+      { value: HTMLElement }
+    >,
   ): void {
     if (!s) {
       for (const k of Object.values(c)) k.value.textContent = "--";
@@ -65,8 +92,16 @@ export class LiveOrdersBar {
         ? "Flat"
         : `${s.position_qty > 0 ? "Long" : "Short"} ${Math.abs(s.position_qty)} @ ${price(s.position_avg)}`;
     c.working.value.textContent = workingText(s.working);
-    c.pnl.value.textContent = usd(s.day_pnl_usd);
-    c.pnl.value.dataset.sign = s.day_pnl_usd > 0 ? "up" : s.day_pnl_usd < 0 ? "down" : "flat";
+    const signed = (el: HTMLElement, v: number): void => {
+      el.textContent = usd(v);
+      el.dataset.sign = v > 0 ? "up" : v < 0 ? "down" : "flat";
+    };
+    signed(c.pnl.value, s.day_pnl_usd);
+    signed(c.open.value, s.unrealized_pnl_usd ?? 0);
+    signed(c.realized.value, s.realized_pnl_usd ?? 0);
+    const trades = s.trades_today ?? 0;
+    c.realized.value.title = `${plural(trades, "trade")} today, fees ${usd(s.fees_usd ?? 0)}`;
+    c.balance.value.textContent = s.account ? usd(s.account.balance, false) : "--";
     c.auto.value.textContent = s.auto_approve ? `On (${s.auto_approved_today} today)` : "Off";
   }
 

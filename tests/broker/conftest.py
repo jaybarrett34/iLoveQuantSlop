@@ -39,6 +39,7 @@ class FakeGateway:
     orders: list[dict[str, Any]] = field(default_factory=list)
     positions: list[dict[str, Any]] = field(default_factory=list)
     bars: list[dict[str, Any]] = field(default_factory=list)
+    trades: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, dict[str, Any], str | None]] = field(default_factory=list)
     overrides: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
     tokens_issued: int = 0
@@ -75,6 +76,14 @@ class FakeGateway:
             self.next_order_id += 1
             self.orders.append({"id": self.next_order_id, "customTag": body.get("customTag")})
             return self._ok(orderId=self.next_order_id)
+        if path == "/api/Order/modify":
+            for o in self.orders:
+                if o["id"] == body["orderId"]:
+                    o.update({k: body[k] for k in ("limitPrice", "stopPrice") if k in body})
+                    return self._ok()
+            return 200, {"success": False, "errorCode": 2, "errorMessage": "order not found"}
+        if path == "/api/Trade/search":
+            return self._ok(trades=self.trades)
         if path == "/api/Order/cancel":
             self.orders = [o for o in self.orders if o["id"] != body["orderId"]]
             return self._ok()

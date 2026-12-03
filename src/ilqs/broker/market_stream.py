@@ -45,6 +45,12 @@ class MarketFeed(Protocol):
         ...
 
 
+def forming_of(feed: object) -> Bar | None:
+    """The feed's forming (not yet closed) bar, for feeds that expose ``forming()``."""
+    fn = getattr(feed, "forming", None)
+    return fn() if callable(fn) else None
+
+
 class PollingBarFeed:
     """Polls a bar fetcher and yields each new closed bar once.
 
@@ -80,6 +86,11 @@ class PollingBarFeed:
         self.sleep = sleep
         self.max_polls = max_polls
         self.last_ts: datetime | None = None
+        self._forming: Bar | None = None
+
+    def forming(self) -> Bar | None:
+        """The newest bar that has not closed yet, from the last poll."""
+        return self._forming
 
     def new_bars(self, bars: list[Bar], now: datetime) -> list[Bar]:
         """Closed bars newer than the last one emitted.
@@ -121,6 +132,8 @@ class PollingBarFeed:
                 if self.failures and self.on_reconnect is not None:
                     self.on_reconnect()
                 self.failures = 0
+            open_bars = [b for b in bars if b.ts + timedelta(minutes=1) > now]
+            self._forming = max(open_bars, key=lambda b: b.ts) if open_bars else None
             for b in self.new_bars(bars, now):
                 yield b
             polls += 1
@@ -195,6 +208,10 @@ class SignalRBarFeed:
             )
             if bar is not None:
                 push(bar)
+
+    def forming(self) -> Bar | None:
+        """The minute bar being built from trade prints."""
+        return self.agg.current()
 
     def history(self, minutes: int = 60) -> list[Bar]:
         """Closed bars from the last ``minutes`` through REST."""

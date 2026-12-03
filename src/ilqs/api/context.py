@@ -79,6 +79,7 @@ class AppContext:
                 strategies=services.strategies,
                 backtester=RecordingRunner(services.runner, jobs),
                 broker=services.broker,
+                desk_state=desk.state,
                 validate_spec=validate_spec,
                 max_qty=s.max_position,
             )
@@ -90,7 +91,14 @@ class AppContext:
             return chat_provider or models.provider(name)
 
         assistant = Assistant(lookup(None), tools, providers=lookup)
-        return cls(services, desk, MarketHub(services.market, desk.on_bar), jobs, models, assistant)
+        return cls(
+            services,
+            desk,
+            MarketHub(services.market, desk.on_bar, desk.on_tick),
+            jobs,
+            models,
+            assistant,
+        )
 
     # ── ui actions ──────────────────────────────────────────────────────────
 

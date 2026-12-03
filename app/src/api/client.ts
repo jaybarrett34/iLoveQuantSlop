@@ -12,6 +12,7 @@ import type {
   BacktestStarted,
   BacktestStep,
   BarsResponse,
+  BracketOrder,
   CancelAllResponse,
   ChatProgress,
   ChatReply,
@@ -80,8 +81,14 @@ export class ApiClient {
   draftOrder(req: DraftRequest): Promise<TicketView> {
     return this.http.post<TicketView>("/orders/draft", req);
   }
-  approve(clientId: string): Promise<ApproveResult> {
-    return this.http.post<ApproveResult>("/orders/approve", { client_id: clientId });
+  /** Approve a draft; pass the ticket when it was edited on the chart. */
+  approve(clientId: string, ticket?: BracketOrder): Promise<ApproveResult> {
+    const body = ticket ? { client_id: clientId, ticket } : { client_id: clientId };
+    return this.http.post<ApproveResult>("/orders/approve", body);
+  }
+  /** Move a working order (chart drag); returns the new desk state. */
+  modifyLine(orderId: string, price: number): Promise<DeskState> {
+    return this.http.post<DeskState>("/orders/modify", { order_id: orderId, price });
   }
   cancelAll(): Promise<CancelAllResponse> {
     return this.http.post<CancelAllResponse>("/orders/cancel_all");

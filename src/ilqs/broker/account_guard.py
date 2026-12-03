@@ -39,7 +39,10 @@ class AccountGuard:
         NameRule(re.compile(r"\b(LFA|LIVE)\b|LIVE[-_ ]?FUNDED", re.I), AccountKind.LIVE_FUNDED),
         NameRule(re.compile(r"PRAC|PRACTICE", re.I), AccountKind.PRACTICE),
         NameRule(re.compile(r"XFA|EXPRESS", re.I), AccountKind.XFA),
-        NameRule(re.compile(r"\d+K?TC\b|\d+K[A-Z]{1,3}TC\b|\bTC[-_]|COMBINE|\bS\d+[-_]", re.I), AccountKind.COMBINE),
+        NameRule(
+            re.compile(r"\d+K?TC\b|\d+K[A-Z]{1,3}TC\b|\bTC[-_]|COMBINE|\bS\d+[-_]", re.I),
+            AccountKind.COMBINE,
+        ),
     )
 
     def classify(self, name: str, simulated: bool | None) -> AccountKind:

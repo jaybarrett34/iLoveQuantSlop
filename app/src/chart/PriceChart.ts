@@ -39,7 +39,14 @@ export interface PriceLineSpec {
   price: number;
   title: string;
   kind: "entry" | "stop" | "target";
+  /** Passed back to ``onLineDrag``; a line without one cannot be dragged. */
+  id?: string;
+  /** Draft levels are dashed and labeled so they read as not yet sent. */
+  draft?: boolean;
 }
+
+/** Pixels from a line within which a press grabs it. */
+const GRAB_PX = 6;
 
 /** HH:MM in Central Time, the exchange clock, for axis ticks and the crosshair. */
 function ctClock(sec: number): string {
@@ -63,6 +70,10 @@ export class PriceChart {
   private markers: ChartMarker[] = [];
   private zones: TradeZone[] = [];
   private lines: IPriceLine[] = [];
+  private lineSpecs: PriceLineSpec[] = [];
+  private deferredLines: PriceLineSpec[] | null = null;
+  private dragging = false;
+  private dragFn: ((id: string, price: number) => void) | null = null;
   private lastTime: UTCTimestamp | null = null;
   private count = 0;
   private bars: Bar[] = [];
@@ -128,6 +139,81 @@ export class PriceChart {
     this.legend.setAttribute("aria-label", "Bar values");
     container.appendChild(this.legend);
     this.chart.subscribeCrosshairMove((p) => this.renderLegend(p));
+    this.installLineDrag();
+  }
+
+  /** Called with a line's ``id`` and its new tick-rounded price when a drag ends. */
+  onLineDrag(fn: (id: string, price: number) => void): void {
+    this.dragFn = fn;
+  }
+
+  private lineNear(y: number): number {
+    let best = -1;
+    let bestD = GRAB_PX;
+    this.lineSpecs.forEach((s, i) => {
+      if (!s.id) return;
+      const c = this.series.priceToCoordinate(s.price);
+      if (c === null) return;
+      const d = Math.abs(c - y);
+      if (d <= bestD) {
+        best = i;
+        bestD = d;
+      }
+    });
+    return best;
+  }
+
+  /**
+   * TradingView-style line dragging. Presses within a few pixels of a draggable line
+   * are caught in the capture phase so the chart does not pan; the line follows the
+   * pointer and ``onLineDrag`` fires once on release.
+   */
+  private installLineDrag(): void {
+    const el = this.container;
+    const yOf = (e: MouseEvent): number => e.clientY - el.getBoundingClientRect().top;
+    el.addEventListener("mousemove", (e) => {
+      if (!this.dragging) el.style.cursor = this.lineNear(yOf(e)) >= 0 ? "ns-resize" : "";
+    });
+    el.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (this.lineNear(yOf(e)) >= 0) e.stopPropagation();
+      },
+      true,
+    );
+    el.addEventListener(
+      "mousedown",
+      (e) => {
+        const i = this.lineNear(yOf(e));
+        if (i < 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        this.dragging = true;
+        const move = (ev: MouseEvent): void => {
+          const v = this.series.coordinateToPrice(yOf(ev));
+          const spec = this.lineSpecs[i];
+          if (v === null || !spec) return;
+          const p = Math.round(Number(v) / TICK) * TICK;
+          this.lineSpecs[i] = { ...spec, price: p };
+          this.lines[i]?.applyOptions({ price: p });
+        };
+        const up = (): void => {
+          window.removeEventListener("mousemove", move, true);
+          window.removeEventListener("mouseup", up, true);
+          this.dragging = false;
+          const spec = this.lineSpecs[i];
+          if (spec?.id) this.dragFn?.(spec.id, spec.price);
+          if (this.deferredLines) {
+            const next = this.deferredLines;
+            this.deferredLines = null;
+            this.setPriceLines(next);
+          }
+        };
+        window.addEventListener("mousemove", move, true);
+        window.addEventListener("mouseup", up, true);
+      },
+      true,
+    );
   }
 
   /** Price under a click, rounded to the tick. Calls ``fn`` once per click on the plot. */
@@ -256,6 +342,11 @@ export class PriceChart {
   }
 
   setPriceLines(specs: PriceLineSpec[]): void {
+    if (this.dragging) {
+      this.deferredLines = specs;
+      return;
+    }
+    this.lineSpecs = specs.map((s) => ({ ...s }));
     for (const l of this.lines) this.series.removePriceLine(l);
     const colors = {
       entry: cssVar("--color-accent"),
@@ -266,8 +357,8 @@ export class PriceChart {
       this.series.createPriceLine({
         price: s.price,
         color: colors[s.kind],
-        lineWidth: 1,
-        lineStyle: s.kind === "entry" ? LineStyle.Solid : LineStyle.Dashed,
+        lineStyle: s.draft ? LineStyle.LargeDashed : s.kind === "entry" ? LineStyle.Solid : LineStyle.Dashed,
+        lineWidth: s.id ? 2 : 1,
         axisLabelVisible: true,
         title: s.title,
       }),
