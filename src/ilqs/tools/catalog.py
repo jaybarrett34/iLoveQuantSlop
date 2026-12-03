@@ -333,7 +333,14 @@ class DeskTools:
         spec = self._validated_spec(a.spec)
         data = spec.model_dump(mode="json")
         return ToolOutput(
-            data={"spec": data, "saved": False, "next": "awaiting human confirmation"},
+            data={
+                "spec": data,
+                "saved": False,
+                "next": (
+                    "Shown in the confirm window. Stop here: do not call propose_strategy "
+                    "again this turn. The human saves or discards it."
+                ),
+            },
             ui_actions=[{"type": "confirm_strategy", "spec": data}],
         )
 

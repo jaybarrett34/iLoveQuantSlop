@@ -293,3 +293,15 @@ test("typing confirm approves the pending ticket", async ({ page, backend }) => 
   await expect(tickets.first().getByRole("status")).toContainText("Working at broker");
   expect((await backend.get<DeskState>("/state")).working).toHaveLength(1);
 });
+
+test("a saved strategy proposed again does not reopen the window", async ({ page }) => {
+  await send(page, "propose a new strategy for the open");
+  const dlg = page.getByRole("dialog", { name: /Confirm strategy/ });
+  await dlg.getByRole("button", { name: "Confirm" }).click();
+  await expect(dlg).toBeHidden();
+  const cards = assistant(page).getByRole("article", { name: "Proposed strategy" });
+  const n = await cards.count();
+  await send(page, "propose a new strategy for the open");
+  await expect(cards).toHaveCount(n + 1);
+  await expect(dlg).toBeHidden();
+});

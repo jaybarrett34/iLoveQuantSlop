@@ -60,9 +60,17 @@ export interface PendingTicket {
   reject(): void;
 }
 
+/** A proposed strategy waiting in the confirm window: "confirm" saves, "cancel" discards. */
+export interface PendingStrategy {
+  name: string;
+  confirm(): Promise<boolean>;
+  cancel(): void;
+}
+
 export class Ctx {
   readonly desk = new Store<DeskState | null>(null);
   readonly pending = new Store<PendingTicket | null>(null);
+  readonly pendingStrategy = new Store<PendingStrategy | null>(null);
 
   /** Replace the pending ticket's levels (a chart drag); no-op for another ticket. */
   editPending(ticket: BracketOrder): void {

@@ -167,6 +167,7 @@ export class ChatPanel implements BacktestSink {
       ctx.activeStrategy.set(this.strategySelect.value || null),
     );
     this.auto = new Switch("Auto-approve", (on) => void this.setAuto(on));
+    ctx.bus.on("strategies-changed", (name) => this.noteSaved(name));
     ctx.desk.subscribe((s) => {
       if (s) this.auto.set(s.auto_approve);
     });
@@ -254,6 +255,15 @@ export class ChatPanel implements BacktestSink {
     this.renderQueue();
     this.log.replaceChildren();
     this.say("assistant", intro);
+  }
+
+  /** Tell the model (through history) that the human saved a strategy, so it stops proposing it. */
+  private noteSaved(name: string | null): void {
+    if (!name) return;
+    this.history.push({
+      role: "user",
+      content: `[app] I saved strategy ${name} in the confirm window. It is stored; do not propose it again.`,
+    });
   }
 
   get strategy(): string {
@@ -346,6 +356,25 @@ export class ChatPanel implements BacktestSink {
    * Approve or Reject button (the server re-runs the guardrail). Matched in code; the
    * model never decides.
    */
+  /** "confirm" / "cancel" while the strategy confirm window is open: Confirm or Discard. */
+  private async decideStrategy(text: string): Promise<void> {
+    const p = this.ctx.pendingStrategy.get();
+    const intent = ticketIntent(text);
+    if (!p || !intent) return;
+    this.say("user", text);
+    if (intent === "cancel") {
+      p.cancel();
+      this.say("assistant", `Discarded ${p.name}. Nothing was saved.`);
+      return;
+    }
+    const ok = await p.confirm();
+    this.say(
+      "assistant",
+      ok ? `Saved ${p.name}.` : `Not saved: see the confirm window.`,
+      ok ? "normal" : "error",
+    );
+  }
+
   private async decideTicket(text: string): Promise<void> {
     const p = this.ctx.pending.get();
     const intent = ticketIntent(text);
@@ -367,6 +396,10 @@ export class ChatPanel implements BacktestSink {
   submit(text = this.input.value.trim()): void {
     if (!text) return;
     if (text === this.input.value.trim()) this.input.value = "";
+    if (this.ctx.pendingStrategy.get() && ticketIntent(text)) {
+      void this.decideStrategy(text);
+      return;
+    }
     if (this.scope === "desk" && this.ctx.pending.get() && ticketIntent(text)) {
       void this.decideTicket(text);
       return;

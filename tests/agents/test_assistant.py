@@ -221,3 +221,18 @@ def test_api_turn_returns_a_valid_chat_reply(
     reply = ChatReply.model_validate(raw)
     assert [m.role for m in reply.messages] == ["user", "tool", "assistant"]
     assert reply.ui_actions[0]["type"] == "backtest"
+
+
+def test_second_strategy_proposal_in_one_reply_is_refused(
+    scripted: Callable[..., Any], registry: ToolRegistry
+) -> None:
+    spec = {
+        "name": "my_orb",
+        "description": "opening range break",
+        "entry": {"when": "close > or_high"},
+    }
+    propose = json.dumps({"tool": "propose_strategy", "args": {"spec": spec}})
+    llm = scripted([propose, propose, propose, _final("Spec is in the window.")])
+    turn = Assistant(llm, registry).run("write me an ORB strategy")
+    assert [a["type"] for a in turn.ui_actions] == ["confirm_strategy"]
+    assert [c.name for c in turn.tool_calls] == ["propose_strategy"]

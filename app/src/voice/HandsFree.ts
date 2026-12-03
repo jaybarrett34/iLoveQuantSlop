@@ -51,6 +51,29 @@ export function ticketIntent(text: string): "confirm" | "cancel" | null {
   return confirm ? "confirm" : "cancel";
 }
 
+/** Words of a phrase, lowercased, letters only. */
+function wordsOf(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/**
+ * True when a transcript is mostly the assistant's own last reply picked up by the mic
+ * (speaker echo): at least 60% of its words appear in what was just spoken.
+ */
+export function isEcho(heard: string, spoken: string): boolean {
+  const h = wordsOf(heard);
+  if (h.length < 3 || !spoken) return false;
+  const said = new Set(wordsOf(spoken));
+  return h.filter((w) => said.has(w)).length / h.length >= 0.6;
+}
+
+/** Quiet time after the reply ends before the mic opens, so the tail is not recorded. */
+const ECHO_GUARD_MS = 450;
+
 /** The first sentence of a refusal, for speaking (the card shows the full text). */
 function short(message: string): string {
   if (/auto oco/i.test(message)) {
@@ -87,6 +110,8 @@ export class HandsFree {
   private readonly ticketSlot: HTMLElement;
   /** The exact ticket object last read aloud; confirm only counts for that one. */
   private readBack: PendingTicket["ticket"] | null = null;
+  /** Everything spoken in the last reply, to drop it if the mic hears it back. */
+  private lastSpoken = "";
 
   constructor(
     private readonly ctx: Ctx,
@@ -242,8 +267,29 @@ export class HandsFree {
         this.setPhase("transcribing");
         const { text } = await this.ctx.api.transcribe(await blobToB64(clip.blob), clip.mime);
         if (!text.trim()) continue;
+        if (isEcho(text, this.lastSpoken)) {
+          this.ctx.journal("system", `Ignored echo of the assistant: "${text}"`);
+          continue;
+        }
         this.you.textContent = text;
         this.reply.textContent = "";
+        const strat = this.ctx.pendingStrategy.get();
+        const sIntent = strat ? ticketIntent(text) : null;
+        if (strat) {
+          this.ctx.journal("strategy", `Heard "${text}" -> ${sIntent ?? "not a confirm or cancel"}`);
+        }
+        if (strat && sIntent) {
+          if (sIntent === "cancel") {
+            strat.cancel();
+            await this.say(`Discarded ${strat.name}.`);
+          } else {
+            this.setPhase("thinking", "Saving");
+            const ok = await strat.confirm();
+            if (ok) cue("done");
+            await this.say(ok ? `Saved ${strat.name}.` : "Not saved. Check the window.");
+          }
+          continue;
+        }
         const pending = this.ctx.pending.get();
         const intent = pending ? ticketIntent(text) : null;
         if (pending) {
@@ -257,13 +303,17 @@ export class HandsFree {
           await this.decide(intent);
           continue;
         }
+        this.lastSpoken = "";
         this.setPhase("thinking");
         const before = this.ctx.pending.get();
+        const stratBefore = this.ctx.pendingStrategy.get();
         const answer = await this.turn.send(text);
         if (!this.running) return;
         await this.say(answer);
         const after = this.ctx.pending.get();
         if (after && after !== before) await this.readTicket(after);
+        const proposed = this.ctx.pendingStrategy.get();
+        if (proposed && proposed !== stratBefore) await this.say(`Strategy ${proposed.name} is open. Say confirm to save, or cancel.`);
       } catch (err) {
         this.setPhase("paused", `Voice error: ${(err as Error).message}`);
         this.muted = true;
@@ -282,6 +332,7 @@ export class HandsFree {
   /** Speak ``text`` and reveal it at the pace of the audio. */
   private async say(text: string): Promise<void> {
     if (!text.trim()) return;
+    this.lastSpoken = `${this.lastSpoken} ${text}`.slice(-2000);
     this.setPhase("thinking", "Finding the words");
     const speech = await this.ctx.api.speak(text);
     if (!this.running) return;
@@ -299,5 +350,6 @@ export class HandsFree {
     await this.playback.done;
     this.reply.textContent = text;
     this.playback = null;
+    await new Promise((r) => setTimeout(r, ECHO_GUARD_MS));
   }
 }

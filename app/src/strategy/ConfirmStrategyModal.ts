@@ -16,6 +16,8 @@ export class ConfirmStrategyModal extends Modal {
   private readonly err: HTMLElement;
   private readonly editBtn: HTMLButtonElement;
   private spec: StrategySpec | null = null;
+  /** YAML of the last spec saved here, so a repeat proposal does not reopen the window. */
+  private lastSaved: string | null = null;
 
   constructor(private readonly ctx: Ctx) {
     super("Confirm strategy", "dialog-lg");
@@ -45,6 +47,11 @@ export class ConfirmStrategyModal extends Modal {
   }
 
   show(a: ConfirmStrategyAction): void {
+    const yaml = a.yaml ?? toYaml(a.spec);
+    if (yaml === this.lastSaved) {
+      this.ctx.toast(`${a.spec.name} is already saved`);
+      return;
+    }
     this.spec = a.spec;
     this.title = `Confirm strategy: ${a.spec.name}`;
     this.yaml.value = a.yaml ?? toYaml(a.spec);
@@ -54,6 +61,15 @@ export class ConfirmStrategyModal extends Modal {
     replace(this.sch, schematic(a.spec));
     this.open();
     this.yaml.scrollTop = 0;
+    this.ctx.pendingStrategy.set({
+      name: a.spec.name,
+      confirm: () => this.confirm(),
+      cancel: () => this.discard(),
+    });
+  }
+
+  protected override onClose(): void {
+    this.ctx.pendingStrategy.set(null);
   }
 
   private edit(): void {
@@ -77,22 +93,25 @@ export class ConfirmStrategyModal extends Modal {
     this.close();
   }
 
-  private async confirm(): Promise<void> {
+  private async confirm(): Promise<boolean> {
     try {
       parseSpec(this.yaml.value);
     } catch (err) {
       this.err.textContent = err instanceof SpecError ? err.message : String(err);
-      return;
+      return false;
     }
     try {
       const res = await this.ctx.api.saveStrategy(this.yaml.value);
       const name = res.spec.name;
       this.ctx.toast(`Saved ${res.path ?? `strategies/${name}.yml`}`);
       this.ctx.journal("strategy", `Saved strategy ${name}`);
+      this.lastSaved = this.yaml.value;
       this.ctx.bus.emit("strategies-changed", name);
       this.close();
+      return true;
     } catch (err) {
       this.err.textContent = `Save failed: ${(err as Error).message}`;
+      return false;
     }
   }
 }

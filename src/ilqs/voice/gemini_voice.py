@@ -17,10 +17,15 @@ from ilqs.core.settings import Settings
 from ilqs.llm.keypool import KeyPool
 
 API = "https://generativelanguage.googleapis.com/v1beta/models"
+#: What the STT model returns when there is nothing to transcribe.
+NO_SPEECH = "[none]"
+
 STT_PROMPT = (
     "Transcribe this audio verbatim in English. It is a trader talking to a trading "
     "assistant about MNQ futures (terms like EMA, VWAP, long, short, ticks, stop, target). "
-    "Return only the words spoken, no labels. If there is no speech, return an empty string."
+    "Return only the words actually spoken, no labels. Never guess or complete words. "
+    f"If there is no clear human speech (silence, noise, breathing, music), return exactly "
+    f"{NO_SPEECH}"
 )
 MAX_TTS_CHARS = 1500
 TTS_RATE = 24_000
@@ -121,7 +126,8 @@ class GeminiVoice:
             "generationConfig": {"temperature": 0.0},
         }
         resp = self._generate(self.settings.voice_stt_model, body)
-        return " ".join(p.get("text", "") for p in _parts(resp)).strip()
+        text = " ".join(p.get("text", "") for p in _parts(resp)).strip()
+        return "" if NO_SPEECH in text or text.strip(" .\"'") == "" else text
 
     def _styled(self, text: str) -> str:
         style = self.settings.voice_tts_style.strip()

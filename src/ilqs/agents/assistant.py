@@ -70,6 +70,10 @@ ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 ProviderLookup = Callable[[str | None], LLMProvider]
 
 
+#: Tools whose result opens a window for the human; the second call in one reply is refused.
+ONCE_PER_TURN = frozenset({"propose_strategy"})
+
+
 class _Call:
     """A tool request from the model: id, name, arguments."""
 
@@ -306,6 +310,12 @@ class Assistant:
         text: str,
     ) -> ChatMessage:
         name, args, rerouted_from = self._reroute(call, route, context, text)
+        if name in ONCE_PER_TURN and any(t.name == name and t.ok for t in turn.tool_calls):
+            # One confirm window per reply: a repeat would reopen it and invite a double save.
+            note = {"ok": False, "error": f"{name} already shown this reply; stop and wait."}
+            return ChatMessage(
+                role="tool", content=json.dumps(note), name=name, tool_call_id=call.id
+            )
         result = self.registry.call(name, args)
         self._record(turn, call.id, name, args, result, rerouted_from=rerouted_from)
         content = json.dumps(result.for_model(), default=str)

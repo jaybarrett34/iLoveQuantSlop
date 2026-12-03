@@ -107,3 +107,15 @@ def test_a_retired_model_hands_over_to_the_next_in_the_chain(settings: Settings)
     v = GeminiVoice(s, httpx.Client(transport=httpx.MockTransport(handler)))
     assert v.transcribe(b"opus", "audio/webm") == "flat into the close"
     assert seen == ["retired-model", "light-model"]
+
+
+def test_no_speech_marker_becomes_an_empty_transcript(settings: Settings) -> None:
+    from ilqs.voice.gemini_voice import NO_SPEECH
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        part = {"text": NO_SPEECH}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [part]}}]})
+
+    s = settings.model_copy(update={"gemini_api_keys": "k"})
+    v = GeminiVoice(s, httpx.Client(transport=httpx.MockTransport(handler)))
+    assert v.transcribe(b"noise", "audio/webm") == ""
