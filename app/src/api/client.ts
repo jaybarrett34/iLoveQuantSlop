@@ -18,6 +18,7 @@ import type {
   ChatRequest,
   ChatSocketError,
   ConnectionsResponse,
+  ProjectXAccounts,
   DeskState,
   DraftRequest,
   FlattenResponse,
@@ -167,6 +168,12 @@ export class ApiClient {
   // ── connections ───────────────────────────────────────────────────────────
   connections(): Promise<ConnectionsResponse> {
     return this.http.get<ConnectionsResponse>("/connections");
+  }
+  projectXAccounts(): Promise<ProjectXAccounts> {
+    return this.http.get<ProjectXAccounts>("/connections/projectx/accounts");
+  }
+  chooseProjectXAccount(account: string): Promise<ConnectionsResponse> {
+    return this.http.post<ConnectionsResponse>("/connections/projectx/account", { account });
   }
   disconnectProjectX(): Promise<ConnectionsResponse> {
     return this.http.post<ConnectionsResponse>("/connections/projectx/disconnect");

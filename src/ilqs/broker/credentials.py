@@ -149,6 +149,46 @@ def _check(user: str, key: str) -> str:
     return asyncio.run(run())
 
 
+def accounts(settings: Settings | None = None) -> list[dict[str, object]]:
+    """The saved login's active accounts (read-only): id, name, balance, can_trade, simulated."""
+    import asyncio
+
+    from ilqs.broker.projectx import ProjectXClient
+
+    s = settings or get_settings()
+    cr = load(s)
+    if cr is None:
+        return []
+
+    async def run() -> list[dict[str, object]]:
+        client = ProjectXClient(cr.user, cr.key, allow_execution=False)
+        try:
+            await client.login()
+            rows = await client.accounts()
+        finally:
+            await client.aclose()
+        return [
+            {
+                "id": str(r.get("id")),
+                "name": str(r.get("name") or r.get("id")),
+                "balance": float(r.get("balance") or 0.0),
+                "can_trade": bool(r.get("canTrade", True)),
+                "simulated": bool(r.get("simulated", False)),
+            }
+            for r in rows
+        ]
+
+    return asyncio.run(run())
+
+
+def choose_account(settings: Settings, account: str) -> None:
+    """Save which account the desk trades (takes effect after a backend restart)."""
+    user = _profile(settings).get("user") or settings.tsx_user
+    if not user:
+        raise ValueError("connect TopstepX first")
+    save_profile(settings, user, account)
+
+
 def connect(settings: Settings | None = None) -> int:
     """Interactive: ask for the user and key (hidden), store them, check the login."""
     s = settings or get_settings()

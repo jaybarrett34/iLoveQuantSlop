@@ -409,6 +409,23 @@ class ConnectionsResponse(Body):
     claude: ClaudeStatus
 
 
+class ProjectXAccount(Body):
+    id: str
+    name: str
+    balance: float
+    can_trade: bool
+    simulated: bool
+
+
+class ProjectXAccounts(Body):
+    items: list[ProjectXAccount]
+    selected: str | None = None
+
+
+class ChooseAccountRequest(Loose):
+    account: str = Field(min_length=1, max_length=120)
+
+
 # ── voice ────────────────────────────────────────────────────────────────────
 
 
@@ -528,6 +545,8 @@ RESPONSE_MODELS: tuple[type[BaseModel], ...] = (
     ConnectionsResponse,
     ProjectXStatus,
     ClaudeStatus,
+    ProjectXAccount,
+    ProjectXAccounts,
     VoiceStatus,
     TranscribeResult,
     SpeakResult,
@@ -551,6 +570,7 @@ REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     GenerateReviewsRequest,
     TranscribeRequest,
     SpeakRequest,
+    ChooseAccountRequest,
 )
 """Every body the app sends."""
 

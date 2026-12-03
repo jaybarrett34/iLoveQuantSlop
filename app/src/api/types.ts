@@ -587,6 +587,23 @@ export interface ConnectionsResponse {
   claude: ClaudeStatus;
 }
 
+export interface ProjectXAccount {
+  id: string;
+  name: string;
+  balance: number;
+  can_trade: boolean;
+  simulated: boolean;
+}
+
+export interface ProjectXAccounts {
+  items: ProjectXAccount[];
+  selected?: string | null;
+}
+
+export interface ChooseAccountRequest {
+  account: string;
+}
+
 export interface RubricDimension {
   key: ScoreKey;
   title: string;

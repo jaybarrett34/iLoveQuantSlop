@@ -66,8 +66,8 @@ def voice_status(v: Voice) -> VoiceStatus:
         available=v.available,
         keys=len(rows),
         healthy=sum(r["state"] == "ok" for r in rows),
-        stt_model=s.voice_stt_model,
-        tts_model=s.voice_tts_model,
+        stt_model=s.voice_stt_model.split(",")[0].strip(),
+        tts_model=s.voice_tts_model.split(",")[0].strip(),
     )
 
 

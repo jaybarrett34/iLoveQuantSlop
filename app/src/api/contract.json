@@ -337,6 +337,14 @@
         "reason"
       ]
     },
+    "ChooseAccountRequest": {
+      "fields": [
+        "account"
+      ],
+      "required": [
+        "account"
+      ]
+    },
     "ClaudeStatus": {
       "fields": [
         "installed",
@@ -736,6 +744,31 @@
         "ok"
       ],
       "required": []
+    },
+    "ProjectXAccount": {
+      "fields": [
+        "id",
+        "name",
+        "balance",
+        "can_trade",
+        "simulated"
+      ],
+      "required": [
+        "id",
+        "name",
+        "balance",
+        "can_trade",
+        "simulated"
+      ]
+    },
+    "ProjectXAccounts": {
+      "fields": [
+        "items",
+        "selected"
+      ],
+      "required": [
+        "items"
+      ]
     },
     "ProjectXStatus": {
       "fields": [

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from ilqs.api.context import AppContext, ctx
 from ilqs.api.fallbacks.stores import safe_name
 from ilqs.api.schemas import (
+    ChooseAccountRequest,
     ClaudeStatus,
     ConnectionsResponse,
     GenerateReviewsRequest,
@@ -23,6 +24,8 @@ from ilqs.api.schemas import (
     NoteRef,
     NotesResponse,
     OfflineState,
+    ProjectXAccount,
+    ProjectXAccounts,
     ProjectXStatus,
     ResultsList,
     ReviewQueue,
@@ -219,4 +222,33 @@ def projectx_disconnect(c: Ctx) -> ConnectionsResponse:
     from ilqs.broker.credentials import disconnect
 
     disconnect(c.services.settings)
+    return _connections(c)
+
+
+@router.get("/connections/projectx/accounts", response_model=ProjectXAccounts)
+def projectx_accounts(c: Ctx) -> ProjectXAccounts:
+    """The connected login's active accounts and which one the desk uses (read-only)."""
+    from ilqs.broker import credentials
+
+    s = c.services.settings
+    try:
+        rows = credentials.accounts(s)
+    except Exception as e:  # login or network: report as a gateway error, never a crash
+        raise IlqsError(ErrorCode.E_BROKER_DISCONNECTED, f"ProjectX: {e}"[:200]) from e
+    cr = credentials.load(s)
+    return ProjectXAccounts(
+        items=[ProjectXAccount.model_validate(r) for r in rows],
+        selected=cr.account if cr else None,
+    )
+
+
+@router.post("/connections/projectx/account", response_model=ConnectionsResponse)
+def projectx_choose_account(req: ChooseAccountRequest, c: Ctx) -> ConnectionsResponse:
+    """Save the account the desk trades. A backend restart applies it."""
+    from ilqs.broker import credentials
+
+    try:
+        credentials.choose_account(c.services.settings, req.account)
+    except ValueError as e:
+        raise IlqsError(ErrorCode.E_CONFIG, str(e)) from e
     return _connections(c)

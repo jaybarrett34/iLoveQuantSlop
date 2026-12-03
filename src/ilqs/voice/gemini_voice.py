@@ -65,6 +65,15 @@ def speakable(text: str) -> str:
     return clean if len(clean) <= MAX_TTS_CHARS else clean[:MAX_TTS_CHARS].rsplit(" ", 1)[0] + "."
 
 
+#: Statuses that mean "this model, not this key": retired (404) or overloaded (5xx).
+MODEL_FALLBACK = {404, 500, 502, 503, 504}
+
+
+def models(chain: str) -> list[str]:
+    """``"a,b"`` -> ``["a", "b"]`` (blanks dropped, order kept)."""
+    return [m.strip() for m in chain.split(",") if m.strip()]
+
+
 class GeminiVoice:
     """Gemini STT and TTS over a rotating key pool."""
 
@@ -76,6 +85,22 @@ class GeminiVoice:
     @property
     def available(self) -> bool:
         return len(self.pool) > 0
+
+    def _generate(self, chain: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Try each model in ``chain``; keys rotate inside each try (429/401/403)."""
+        last: Exception | None = None
+        for model in models(chain):
+            try:
+                return self.pool.call(lambda k, m=model: _post(self.client, m, k, body))
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code not in MODEL_FALLBACK:
+                    raise
+                last = e
+            except httpx.TimeoutException as e:
+                last = e
+        if last is None:
+            raise VoiceError("no voice model configured")
+        raise last
 
     def transcribe(self, audio: bytes, mime: str) -> str:
         body = {
@@ -95,8 +120,7 @@ class GeminiVoice:
             ],
             "generationConfig": {"temperature": 0.0},
         }
-        model = self.settings.voice_stt_model
-        resp = self.pool.call(lambda k: _post(self.client, model, k, body))
+        resp = self._generate(self.settings.voice_stt_model, body)
         return " ".join(p.get("text", "") for p in _parts(resp)).strip()
 
     def speak(self, text: str, voice: str | None = None) -> Speech:
@@ -111,8 +135,7 @@ class GeminiVoice:
                 },
             },
         }
-        model = self.settings.voice_tts_model
-        resp = self.pool.call(lambda k: _post(self.client, model, k, body))
+        resp = self._generate(self.settings.voice_tts_model, body)
         for p in _parts(resp):
             data = (p.get("inlineData") or p.get("inline_data") or {}).get("data")
             if data:

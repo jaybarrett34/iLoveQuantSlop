@@ -88,3 +88,22 @@ def test_voice_without_keys_is_a_config_error(client: TestClient, settings: Sett
     r = client.post("/voice/speak", json={"text": "hi"})
     assert r.status_code >= 400
     assert r.json()["error_code"] == "E_CONFIG"
+
+
+def test_a_retired_model_hands_over_to_the_next_in_the_chain(settings: Settings) -> None:
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        model = req.url.path.rsplit("/", 1)[-1].split(":")[0]
+        seen.append(model)
+        if model == "retired-model":
+            return httpx.Response(404, json={})
+        part = {"text": "flat into the close"}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [part]}}]})
+
+    s = settings.model_copy(
+        update={"gemini_api_keys": "k1", "voice_stt_model": "retired-model, light-model"}
+    )
+    v = GeminiVoice(s, httpx.Client(transport=httpx.MockTransport(handler)))
+    assert v.transcribe(b"opus", "audio/webm") == "flat into the close"
+    assert seen == ["retired-model", "light-model"]
