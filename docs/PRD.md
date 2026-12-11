@@ -44,7 +44,6 @@ strategies/          *.yml strategy specs                                       
 configs/             experiment YAML                                              (agent: eval)
 labels/              human label CSVs                                             (Osamah)
 corpus/notes/        trade-tape research notes (RAG corpus, MIT, credited)        (lead)
-docs/report/         report source + checks                                       (Sruti)
 tests/               pytest, mirrors src layout                                    (each agent)
 ```
 
@@ -156,7 +155,6 @@ Raw Databento and ProjectX data stay in `data_local/` (gitignored). Only aggrega
 Each stub has: the file, the interface to implement, a docstring that explains the task in plain English, a failing or skipped test that turns green when done, and a "how to check your work" command.
 
 - Camden, `src/ilqs/llm/providers/gemini.py`: implement `GeminiProvider(LLMProvider)` with the `google-genai` SDK: `_call` (structured output via `response_schema`, temperature supported, function calling for tools), 429 handling via `ProviderFailure(RATE_LIMITED)`, `list_models()`. Done when `tests/llm/test_provider_contract.py` passes for gemini with a key set (`ILQS_TEST_GEMINI=1 GEMINI_API_KEY=... uv run pytest tests/llm -k gemini`) and `ilqs eval run configs/pilot.yaml --provider gemini` writes a run. Also confirm the model id and knowledge cutoff and record them in `docs/DECISIONS.md`.
-- Sruti, `docs/report/`: `report.md` with the six required sections and appendix, each section headed by a comment listing which docstrings (`Report:` sections) and `results/*.json` feed it; `AI_ACKNOWLEDGEMENTS.md` (which AI tools were used for what, in the citation style the syllabus asks for); `make report` builds the PDF with pandoc; `scripts/check_report.py` checks page count, font size and margins. Done when the check passes and the contribution statement is drafted for the team to approve.
 - Osamah, the Labels tab: score 20 trade reviews and write 20 research questions in the app. His rubric is identical to the judge's so agreement can be measured. Done when `labels/review_scores.csv` and `labels/rag_questions.csv` each have 20 valid rows (`uv run pytest tests/labels`).
 
 ## 8. Timeline

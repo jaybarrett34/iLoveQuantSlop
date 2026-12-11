@@ -37,13 +37,11 @@ uv run ilqs montecarlo --strategy trend_pullback --runs 100 --seed 7
 uv run ilqs eval run configs/smoke.yaml --provider fake
 uv run pytest                        # Python suite
 uv run pytest -m slow                # also runs the Playwright UI suite
-make report                          # build the report PDF (pandoc)
 ```
 
 ## Docs
 
 - `docs/PRD.md`: the spec. `docs/STYLE.md`: code and writing rules. `docs/TESTING.md`: how tests are written and audited.
-- `docs/TEAM.md`: what each teammate owns and how to do it.
 - `docs/DECISIONS.md`: decisions with alternatives and reasons.
 
 ## Credits
@@ -51,6 +49,6 @@ make report                          # build the report PDF (pandoc)
 - trade-tape (MIT, same author): research notes in `corpus/notes/`, ported broker and statistics ideas.
 - Market data: Databento (CME Globex MDP3) and ProjectX (TopstepX), used under their terms and not redistributed.
 - Charts: TradingView Lightweight Charts (Apache 2.0, attribution shown in the app).
-- AI use is acknowledged in `docs/report/AI_ACKNOWLEDGEMENTS.md`.
+- AI use is acknowledged in `docs/AI_ACKNOWLEDGEMENTS.md`.
 
 Nothing here is investment advice.

@@ -25,7 +25,7 @@ Keep ruff, mypy and both test suites green before every commit.
 
 ## Conventions
 
-- Small classes with one job, DRY, type hints, Pydantic at boundaries, Google docstrings with a `Report:` section where a module feeds the report.
+- Small classes with one job, DRY, type hints, Pydantic at boundaries, Google docstrings.
 - Shared contracts live in `src/ilqs/core`. Change them deliberately and update every caller.
 - Tests follow `docs/TESTING.md`: shared lazy fixtures in `tests/conftest.py`, named seeds, every test able to fail on a plausible bug.
 - CLI output is JSON lines on stdout, progress on stderr.

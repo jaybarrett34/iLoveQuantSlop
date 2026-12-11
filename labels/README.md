@@ -1,6 +1,6 @@
 # Human labels
 
-Owner: Osamah. Step-by-step guide: `docs/TEAM.md`, section "Osamah".
+Owner: Osamah.
 Rubric: `src/ilqs/labels/rubric.md`.
 
 ## What these files are

@@ -65,10 +65,3 @@ def test_labels_export_writes_the_summary(cli_settings):
     assert res.exit_code == 0
     assert lines(res.stdout)[0]["event"] == "labels_exported"
     assert (cli_settings.results_dir / "labels_summary.json").exists()
-
-
-def test_report_check_passes_through_the_script_result(cli_settings, tmp_path):
-    res = RUNNER.invoke(app, ["report", "check", str(tmp_path / "missing.pdf")])
-    row = lines(res.stdout)[-1]
-    assert row["event"] == "report_check"
-    assert res.exit_code == row["exit_code"] != 0

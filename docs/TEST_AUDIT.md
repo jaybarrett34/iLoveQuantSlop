@@ -77,7 +77,6 @@ Scope: tests/data, strategy, sim, llm, rag, tools, agents, eval, labels, report,
 - Other label tests use the `settings` and tmp fixtures and hand-written CSV text. No change.
 
 ### report
-- conftest.py::check_report registers the script in `sys.modules`. Justified: dataclasses resolve annotations through it; session scoped.
 - Tests draw PDFs with known geometry and assert measured values with stated tolerances. No change.
 
 ## Mutation testing

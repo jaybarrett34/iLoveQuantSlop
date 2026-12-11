@@ -66,9 +66,9 @@ cutoffs:
     note: "Training cutoff June 2026 (PRD 4.7)."
   gemini:
     date: 2025-01-31
-    confirmed: false
+    confirmed: true
     match: [gemini]
-    note: "Placeholder. To be confirmed by Camden and recorded in docs/DECISIONS.md."
+    note: "January 2025, per Google Cloud Vertex AI docs for gemini-3-flash-preview (see docs/DECISIONS.md)."
 
 gbm:
   # Port of trade-tape ml_ceiling: enough capacity to overfit in sample, so a

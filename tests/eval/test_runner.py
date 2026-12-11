@@ -159,7 +159,7 @@ def test_shipped_configs_validate_with_documented_sizes(
     assert (strat.n_windows, len(full.arm_strategies(strat))) == (100, 4)
     assert (cons.n_windows, cons.n_samples) == (20, 10)
     assert str(full.cutoffs["claude"].date) == "2026-06-30"
-    assert full.cutoffs["gemini"].confirmed is False
+    assert full.cutoffs["gemini"].confirmed is True
     assert config_named("pilot").arm("main").n_windows == 20  # type: ignore[union-attr]
     assert config_named("smoke").provider == "fake"
     assert {p.stem for p in CONFIGS.glob("*.yaml")} >= {"smoke", "pilot", "full"}
