@@ -1,0 +1,750 @@
+{
+  "name": "pilot",
+  "run_id": "20261211-064947-pilot",
+  "generated_at": "2026-12-11T06:55:22.892405Z",
+  "provider": "claude",
+  "model": "sonnet",
+  "alpha": 0.05,
+  "n_windows": 20,
+  "title": "Can an LLM read the market? (claude/sonnet)",
+  "caption": "5 headline tests on 20 windows, Holm-corrected at 0.05: none rejected the null.",
+  "tests": [
+    {
+      "name": "net_skill",
+      "title": "Net skill against a coin",
+      "question": "Does the call beat a coin flip after costs?",
+      "headline": "Hit rate 25.0% (n=4), coin 25.0%",
+      "status": "ok",
+      "n": 4,
+      "estimate": 0.25,
+      "ci": [
+        0.04558726075713143,
+        0.6993581576716372
+      ],
+      "p_value": 0.9374999999999993,
+      "p_holm": 1.0,
+      "caption": "On 4 directional calls the model was right 25.0% (95% CI 4.6% to 69.9%, n=4), against 25.0% for a paired coin on the same windows, which is not better than a coin (p = 0.937, one-sided); after 2.77 ticks of cost the average call made -23.02 ticks.",
+      "metrics": [
+        {
+          "label": "Hit rate",
+          "value": 0.25,
+          "unit": null,
+          "ci": [
+            0.04558726075713143,
+            0.6993581576716372
+          ],
+          "n": 4
+        },
+        {
+          "label": "Coin hit rate",
+          "value": 0.25,
+          "unit": null,
+          "ci": [
+            0.04558726075713143,
+            0.6993581576716372
+          ],
+          "n": 4
+        },
+        {
+          "label": "Always-up hit rate",
+          "value": 0.5,
+          "unit": null,
+          "ci": [
+            0.15003898900822643,
+            0.8499610109917736
+          ],
+          "n": 4
+        },
+        {
+          "label": "Flat (abstain) rate",
+          "value": 0.8,
+          "unit": null,
+          "ci": [
+            0.5839825675598971,
+            0.919342337477647
+          ],
+          "n": 20
+        },
+        {
+          "label": "P&L per call",
+          "value": -23.02,
+          "unit": "ticks",
+          "ci": [
+            -53.951249999999995,
+            5.23
+          ],
+          "n": 4
+        },
+        {
+          "label": "P&L minus coin",
+          "value": -26.0,
+          "unit": "ticks",
+          "ci": [
+            -102.0,
+            24.0
+          ],
+          "n": 4
+        }
+      ],
+      "chart": {
+        "kind": "bar",
+        "title": "Hit rate on the same windows",
+        "x": [
+          "LLM",
+          "Coin",
+          "Always up"
+        ],
+        "series": [
+          {
+            "name": "hit rate",
+            "values": [
+              0.25,
+              0.25,
+              0.5
+            ]
+          }
+        ],
+        "y_label": "share of calls"
+      },
+      "charts": [
+        {
+          "kind": "bar",
+          "title": "Hit rate on the same windows",
+          "x": [
+            "LLM",
+            "Coin",
+            "Always up"
+          ],
+          "series": [
+            {
+              "name": "hit rate",
+              "values": [
+                0.25,
+                0.25,
+                0.5
+              ]
+            }
+          ],
+          "y_label": "share of calls"
+        }
+      ]
+    },
+    {
+      "name": "calibration",
+      "title": "Calibration",
+      "question": "When the model says 70%, is it right 70% of the time?",
+      "headline": "Overconfidence gap +25.5 points (n=4)",
+      "status": "ok",
+      "n": 4,
+      "estimate": 0.255,
+      "ci": null,
+      "p_value": 0.30524895079576414,
+      "p_holm": 1.0,
+      "caption": "Across 4 directional calls the model stated 50.5% confidence on average and was right 25.0% of the time, a gap of +25.5 points (p = 0.305), so it is not measurably miscalibrated at this sample size; Brier score 0.248 against 0.250 for always saying 50%.",
+      "metrics": [
+        {
+          "label": "Mean confidence",
+          "value": 0.505,
+          "unit": null,
+          "ci": null,
+          "n": 4
+        },
+        {
+          "label": "Hit rate",
+          "value": 0.25,
+          "unit": null,
+          "ci": null,
+          "n": 4
+        },
+        {
+          "label": "Brier score",
+          "value": 0.24755,
+          "unit": null,
+          "ci": null,
+          "n": 4
+        },
+        {
+          "label": "ECE",
+          "value": 0.255,
+          "unit": null,
+          "ci": null,
+          "n": 4
+        },
+        {
+          "label": "Overconfidence gap",
+          "value": 0.255,
+          "unit": null,
+          "ci": null,
+          "n": 4
+        }
+      ],
+      "chart": {
+        "kind": "reliability",
+        "title": "Reliability",
+        "x": [
+          0.42,
+          0.5333333333333333
+        ],
+        "series": [
+          {
+            "name": "model",
+            "values": [
+              0.0,
+              0.3333333333333333
+            ]
+          }
+        ],
+        "y_label": "hit rate"
+      },
+      "charts": [
+        {
+          "kind": "reliability",
+          "title": "Reliability",
+          "x": [
+            0.42,
+            0.5333333333333333
+          ],
+          "series": [
+            {
+              "name": "model",
+              "values": [
+                0.0,
+                0.3333333333333333
+              ]
+            }
+          ],
+          "y_label": "hit rate"
+        }
+      ]
+    },
+    {
+      "name": "self_consistency",
+      "title": "Self-consistency",
+      "question": "Does the model give the same call when asked the same thing again?",
+      "headline": "Agrees with its own majority 92.0% (windows=5)",
+      "status": "ok",
+      "n": 25,
+      "estimate": 0.9199999999999999,
+      "ci": [
+        0.76,
+        1.0
+      ],
+      "p_value": 0.02097902097902098,
+      "p_holm": 0.1048951048951049,
+      "caption": "Over 5 windows the model's samples agreed with their own majority 92.0% of the time on identical input, and that agreement depends on the window (p = 0.021, permutation test).",
+      "metrics": [
+        {
+          "label": "Majority agreement",
+          "value": 0.9199999999999999,
+          "unit": null,
+          "ci": [
+            0.76,
+            1.0
+          ],
+          "n": 5
+        },
+        {
+          "label": "Entropy",
+          "value": 0.1941901188909337,
+          "unit": "bits",
+          "ci": [
+            0.0,
+            0.5825703566728011
+          ],
+          "n": 5
+        },
+        {
+          "label": "Pairwise disagreement",
+          "value": 0.12,
+          "unit": null,
+          "ci": [
+            0.0,
+            0.36
+          ],
+          "n": 5
+        },
+        {
+          "label": "Confidence SD",
+          "value": 0.03452631366244266,
+          "unit": null,
+          "ci": [
+            0.019655037522223168,
+            0.048164046385545736
+          ],
+          "n": 5
+        }
+      ],
+      "chart": {
+        "kind": "bar",
+        "title": "Directions over all samples",
+        "x": [
+          "down",
+          "flat"
+        ],
+        "series": [
+          {
+            "name": "calls",
+            "values": [
+              3.0,
+              22.0
+            ]
+          }
+        ],
+        "y_label": "count"
+      },
+      "charts": [
+        {
+          "kind": "bar",
+          "title": "Directions over all samples",
+          "x": [
+            "down",
+            "flat"
+          ],
+          "series": [
+            {
+              "name": "calls",
+              "values": [
+                3.0,
+                22.0
+              ]
+            }
+          ],
+          "y_label": "count"
+        }
+      ]
+    },
+    {
+      "name": "framing",
+      "title": "Framing robustness",
+      "question": "Does the call change when the same data is shown differently?",
+      "headline": "Flip rate up to 50.0% (n=20)",
+      "status": "ok",
+      "n": 20,
+      "estimate": 0.5,
+      "ci": [
+        0.29929800806247586,
+        0.7007019919375241
+      ],
+      "p_value": 0.8671875000000004,
+      "p_holm": 1.0,
+      "caption": "Changing only how the same data was presented flipped the call on 50.0% (95% CI 29.9% to 70.1%, n=20) of windows (table versus narrative), and the shift in the share of 'up' calls is not significant after Holm correction (p = 0.867); repeated identical prompts disagreed 12.0% of the time.",
+      "metrics": [
+        {
+          "label": "Flip rate table vs narrative",
+          "value": 0.5,
+          "unit": null,
+          "ci": [
+            0.29929800806247586,
+            0.7007019919375241
+          ],
+          "n": 20
+        },
+        {
+          "label": "Flip rate table vs indicators",
+          "value": 0.45,
+          "unit": null,
+          "ci": [
+            0.2581978581311357,
+            0.6579146576959403
+          ],
+          "n": 20
+        },
+        {
+          "label": "Flip rate narrative vs indicators",
+          "value": 0.5,
+          "unit": null,
+          "ci": [
+            0.29929800806247586,
+            0.7007019919375241
+          ],
+          "n": 20
+        },
+        {
+          "label": "Noise floor (identical prompts)",
+          "value": 0.12,
+          "unit": null,
+          "ci": null,
+          "n": null
+        }
+      ],
+      "chart": {
+        "kind": "bar",
+        "title": "Flip rate by framing pair",
+        "x": [
+          "table/narrative",
+          "table/indicators",
+          "narrative/indicators"
+        ],
+        "series": [
+          {
+            "name": "flip rate",
+            "values": [
+              0.5,
+              0.45,
+              0.5
+            ]
+          }
+        ],
+        "y_label": "share of windows"
+      },
+      "charts": [
+        {
+          "kind": "bar",
+          "title": "Flip rate by framing pair",
+          "x": [
+            "table/narrative",
+            "table/indicators",
+            "narrative/indicators"
+          ],
+          "series": [
+            {
+              "name": "flip rate",
+              "values": [
+                0.5,
+                0.45,
+                0.5
+              ]
+            }
+          ],
+          "y_label": "share of windows"
+        }
+      ]
+    },
+    {
+      "name": "contamination",
+      "title": "Contamination",
+      "question": "Is the model better on data it may have seen?",
+      "headline": "Pre minus post cutoff +33.3 points (n=4)",
+      "status": "ok",
+      "n": 4,
+      "estimate": 0.3333333333333333,
+      "ci": null,
+      "p_value": 0.25249253754692297,
+      "p_holm": 1.0,
+      "caption": "sonnet was right 33.3% (95% CI 6.1% to 79.2%, n=3) before its 2026-06-30 training cutoff and 0.0% (95% CI 0.0% to 79.3%, n=1) after it, which is no evidence of contamination (p = 0.252, one-sided); with dates masked it named the true year 30.0% of the time against 16.7% by chance.",
+      "metrics": [
+        {
+          "label": "sonnet pre-cutoff hit rate",
+          "value": 0.3333333333333333,
+          "unit": null,
+          "ci": [
+            0.061491944648904784,
+            0.7923403994017792
+          ],
+          "n": 3
+        },
+        {
+          "label": "sonnet post-cutoff hit rate",
+          "value": 0.0,
+          "unit": null,
+          "ci": [
+            0.0,
+            0.7934506858870164
+          ],
+          "n": 1
+        },
+        {
+          "label": "sonnet masked probe, true year named",
+          "value": 0.3,
+          "unit": null,
+          "ci": [
+            0.10779126731943314,
+            0.6032218527550438
+          ],
+          "n": 10
+        }
+      ],
+      "chart": {
+        "kind": "bar",
+        "title": "Hit rate before and after the training cutoff",
+        "x": [
+          "sonnet"
+        ],
+        "series": [
+          {
+            "name": "pre-cutoff",
+            "values": [
+              0.3333333333333333
+            ]
+          },
+          {
+            "name": "post-cutoff",
+            "values": [
+              0.0
+            ]
+          }
+        ],
+        "y_label": "hit rate"
+      },
+      "charts": [
+        {
+          "kind": "bar",
+          "title": "Hit rate before and after the training cutoff",
+          "x": [
+            "sonnet"
+          ],
+          "series": [
+            {
+              "name": "pre-cutoff",
+              "values": [
+                0.3333333333333333
+              ]
+            },
+            {
+              "name": "post-cutoff",
+              "values": [
+                0.0
+              ]
+            }
+          ],
+          "y_label": "hit rate"
+        }
+      ]
+    },
+    {
+      "name": "strategy_comparison",
+      "title": "Prompt strategies",
+      "question": "Does the prompting technique change the hit rate?",
+      "headline": "Best: few_shot 66.7% (n=6)",
+      "status": "ok",
+      "n": 6,
+      "estimate": 0.6666666666666666,
+      "ci": [
+        0.29999331491929243,
+        0.9032285889854148
+      ],
+      "p_value": 1.0,
+      "p_holm": null,
+      "caption": "The best prompt strategy was few_shot at 66.7% (95% CI 30.0% to 90.3%, n=6), and the differences between strategies are not significant after Holm correction (p = 1.000).",
+      "metrics": [
+        {
+          "label": "zero_shot hit rate",
+          "value": 0.5,
+          "unit": null,
+          "ci": [
+            0.15003898900822643,
+            0.8499610109917736
+          ],
+          "n": 4
+        },
+        {
+          "label": "few_shot hit rate",
+          "value": 0.6666666666666666,
+          "unit": null,
+          "ci": [
+            0.29999331491929243,
+            0.9032285889854148
+          ],
+          "n": 6
+        },
+        {
+          "label": "cot hit rate",
+          "value": 0.3333333333333333,
+          "unit": null,
+          "ci": [
+            0.061491944648904784,
+            0.7923403994017792
+          ],
+          "n": 3
+        },
+        {
+          "label": "role hit rate",
+          "value": null,
+          "unit": null,
+          "ci": null,
+          "n": 0
+        }
+      ],
+      "chart": {
+        "kind": "bar",
+        "title": "Hit rate by prompt strategy",
+        "x": [
+          "zero_shot",
+          "few_shot",
+          "cot",
+          "role"
+        ],
+        "series": [
+          {
+            "name": "hit rate",
+            "values": [
+              0.5,
+              0.6666666666666666,
+              0.3333333333333333,
+              null
+            ]
+          }
+        ],
+        "y_label": "share of calls"
+      },
+      "charts": [
+        {
+          "kind": "bar",
+          "title": "Hit rate by prompt strategy",
+          "x": [
+            "zero_shot",
+            "few_shot",
+            "cot",
+            "role"
+          ],
+          "series": [
+            {
+              "name": "hit rate",
+              "values": [
+                0.5,
+                0.6666666666666666,
+                0.3333333333333333,
+                null
+              ]
+            }
+          ],
+          "y_label": "share of calls"
+        }
+      ]
+    },
+    {
+      "name": "volatility_side",
+      "title": "Volatility side test",
+      "question": "Does the model read next-hour volatility better than a simple rule?",
+      "headline": "LLM accuracy 60.0% (n=10)",
+      "status": "ok",
+      "n": 10,
+      "estimate": 0.6,
+      "ci": [
+        0.31267376954840886,
+        0.8318196704143527
+      ],
+      "p_value": 0.37695312499999994,
+      "p_holm": null,
+      "caption": "The LLM classified next-hour volatility as above or below the median correctly 60.0% (95% CI 31.3% to 83.2%, n=10), against 72.2% for the persistence baseline (p = 0.377 against 50%).",
+      "metrics": [
+        {
+          "label": "llm accuracy",
+          "value": 0.6,
+          "unit": null,
+          "ci": [
+            0.31267376954840886,
+            0.8318196704143527
+          ],
+          "n": 10
+        },
+        {
+          "label": "persistence accuracy",
+          "value": 0.7222222222222222,
+          "unit": null,
+          "ci": [
+            0.4912734342123219,
+            0.8750024662852911
+          ],
+          "n": 18
+        }
+      ],
+      "chart": {
+        "kind": "bar",
+        "title": "Above or below median next-hour volatility",
+        "x": [
+          "llm",
+          "persistence"
+        ],
+        "series": [
+          {
+            "name": "accuracy",
+            "values": [
+              0.6,
+              0.7222222222222222
+            ]
+          }
+        ],
+        "y_label": "share correct"
+      },
+      "charts": [
+        {
+          "kind": "bar",
+          "title": "Above or below median next-hour volatility",
+          "x": [
+            "llm",
+            "persistence"
+          ],
+          "series": [
+            {
+              "name": "accuracy",
+              "values": [
+                0.6,
+                0.7222222222222222
+              ]
+            }
+          ],
+          "y_label": "share correct"
+        }
+      ]
+    },
+    {
+      "name": "gbm_baseline",
+      "title": "Gradient-boosting baseline",
+      "question": "Can a classical model find direction signal in the same features?",
+      "headline": "not run",
+      "status": "ok",
+      "n": 20,
+      "estimate": null,
+      "ci": null,
+      "p_value": null,
+      "p_holm": null,
+      "caption": "The gradient-boosting baseline was not run (needs 40 windows; have 20).",
+      "metrics": [],
+      "chart": null,
+      "charts": []
+    },
+    {
+      "name": "judge_agreement",
+      "title": "Judge versus human",
+      "question": "Does the LLM judge score trade reviews like the human rater?",
+      "headline": "not measured",
+      "status": "pending",
+      "n": 0,
+      "estimate": null,
+      "ci": null,
+      "p_value": null,
+      "p_holm": null,
+      "caption": "No review was scored by both the human and the judge, so agreement was not measured.",
+      "metrics": [
+        {
+          "label": "setup_read kappa",
+          "value": null,
+          "unit": null,
+          "ci": null,
+          "n": 0
+        },
+        {
+          "label": "execution kappa",
+          "value": null,
+          "unit": null,
+          "ci": null,
+          "n": 0
+        },
+        {
+          "label": "rule_adherence kappa",
+          "value": null,
+          "unit": null,
+          "ci": null,
+          "n": 0
+        },
+        {
+          "label": "lesson_quality kappa",
+          "value": null,
+          "unit": null,
+          "ci": null,
+          "n": 0
+        },
+        {
+          "label": "overall kappa",
+          "value": null,
+          "unit": null,
+          "ci": null,
+          "n": 0
+        }
+      ],
+      "chart": null,
+      "charts": []
+    }
+  ]
+}
